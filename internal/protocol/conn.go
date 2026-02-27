@@ -1,0 +1,253 @@
+// conn.go manages the full lifecycle of a single client TCP connection.
+//
+// When a client connects, main.go spawns a goroutine that calls Handle().
+// Handle() runs a read → parse → execute → respond loop until the client
+// disconnects or sends QUIT.
+//
+// The Connection struct owns:
+//   - The raw net.Conn (TCP socket).
+//   - A Parser  (reads RESP commands from the client).
+//   - A Writer  (writes RESP responses back to the client).
+//   - A pointer to the shared Store (executes commands against live data).
+//   - A tenantID string (populated after AUTH, reserved for multi-tenancy).
+//
+// executeCommand is the central dispatch switch.  Every Redis command the
+// server supports is listed here as a case.  Adding a new command means:
+//  1. Implementing an Execute* method in store/commands.go.
+//  2. Adding a new case here that validates arg count, calls the method,
+//     and writes the RESP-encoded result back to the client.
+package protocol
+
+import (
+	"ByteJar/internal/store"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"strings"
+	"time"
+)
+
+// Connection holds per-client state for a single TCP connection.
+type Connection struct {
+	conn     net.Conn
+	parser   *Parser
+	writer   *Writer
+	tenantID string       // set after AUTH; empty means unauthenticated
+	store    *store.Store // Wire the backend store
+}
+
+// NewConnection wraps a raw net.Conn with a Parser and Writer.
+func NewConnection(conn net.Conn, backendStore *store.Store) *Connection {
+	return &Connection{
+		conn:   conn,
+		parser: NewParser(conn),
+		writer: NewWriter(conn),
+		store:  backendStore,
+	}
+}
+
+// Handle is the main read-parse-execute-respond loop for a single client.
+// It runs in its own goroutine and exits when the client disconnects or a
+// fatal protocol error occurs.
+func (c *Connection) Handle() {
+	defer func() {
+		c.conn.Close()
+		log.Printf("client disconnected: %s", c.conn.RemoteAddr())
+	}()
+
+	log.Printf("client connected: %s", c.conn.RemoteAddr())
+
+	for {
+		cmd, err := c.parser.Parse()
+		if err != nil {
+			if errors.Is(err, io.EOF) || isConnectionReset(err) {
+				// Clean disconnect — no error response needed
+				return
+			}
+			// Protocol / parse error — send RESP error and keep the connection alive
+			// so well-behaved clients (redis-cli) can recover.
+			log.Printf("parse error from %s: %v", c.conn.RemoteAddr(), err)
+			_ = c.writer.WriteError("ERR " + err.Error())
+			_ = c.writer.Flush()
+			continue
+		}
+
+		c.executeCommand(cmd)
+
+		// Always flush after every command so the response reaches the client.
+		if err := c.writer.Flush(); err != nil {
+			log.Printf("flush error for %s: %v", c.conn.RemoteAddr(), err)
+			return
+		}
+	}
+}
+
+// executeCommand routes a parsed Command to the correct handler.
+// Extend this switch as you add more Redis commands.
+func (c *Connection) executeCommand(cmd *Command) {
+	switch cmd.Name {
+
+	// ------------------------------------------------------------------
+	// Connection / Auth commands
+	// ------------------------------------------------------------------
+	case "PING":
+		if len(cmd.Args) == 0 {
+			_ = c.writer.WriteSimpleString("PONG")
+		} else {
+			_ = c.writer.WriteBulkString(cmd.Args[0])
+		}
+
+	case "AUTH":
+		if len(cmd.Args) != 1 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'AUTH' command")
+			return
+		}
+		// TODO: validate password / tenant token against your store
+		// For now accept any non-empty token and store as tenantID
+
+		c.tenantID = cmd.Args[0]
+		_ = c.writer.WriteSimpleString("OK")
+
+	case "QUIT":
+		_ = c.writer.WriteSimpleString("OK")
+		_ = c.writer.Flush()
+		c.conn.Close()
+
+		// ------------------------------------------------------------------
+		// String commands
+		// ------------------------------------------------------------------
+
+	case "SET":
+		if len(cmd.Args) < 2 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'SET' command")
+			return
+		}
+		// Basic SET; EX/PX option parsing can be added later
+		if err := c.store.ExecuteSet(cmd.Args[0], cmd.Args[1], 0); err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		_ = c.writer.WriteSimpleString("OK")
+
+	case "GET":
+		if len(cmd.Args) != 1 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'GET' command")
+			return
+		}
+		val, err := c.store.ExecuteGet(cmd.Args[0])
+		if errors.Is(err, store.ErrKeyNotFound) {
+			_ = c.writer.WriteNil()
+			return
+		}
+		if errors.Is(err, store.ErrWrongType) {
+			_ = c.writer.WriteError("WRONGTYPE Operation against a key holding the wrong kind of value")
+			return
+		}
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		_ = c.writer.WriteBulkString(val)
+
+	case "DEL":
+		if len(cmd.Args) == 0 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'DEL' command")
+			return
+		}
+		// Iterate over all provided keys and accumulate the deleted count
+		total := 0
+		for _, key := range cmd.Args {
+			n, _ := c.store.ExecuteDel(key)
+			total += n
+		}
+		_ = c.writer.WriteInteger(int64(total))
+
+	case "EXISTS":
+		if len(cmd.Args) == 0 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'EXISTS' command")
+			return
+		}
+		n, _ := c.store.ExecuteExists(cmd.Args[0])
+		_ = c.writer.WriteInteger(int64(n))
+
+	case "TTL":
+		if len(cmd.Args) != 1 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'TTL' command")
+			return
+		}
+		ttl, _ := c.store.ExecuteTTL(cmd.Args[0])
+		_ = c.writer.WriteInteger(ttl)
+
+	case "EXPIRE":
+		if len(cmd.Args) != 2 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'EXPIRE' command")
+			return
+		}
+		// Parse seconds as an integer, then convert to time.Duration
+		var secs int64
+		if _, err := fmt.Sscan(cmd.Args[1], &secs); err != nil {
+			_ = c.writer.WriteError("ERR value is not an integer or out of range")
+			return
+		}
+		ok, _ := c.store.ExecuteExpire(cmd.Args[0], time.Duration(secs)*time.Second)
+		if ok {
+			_ = c.writer.WriteInteger(1)
+		} else {
+			_ = c.writer.WriteInteger(0)
+		}
+
+	// ------------------------------------------------------------------
+	// List commands
+	// ------------------------------------------------------------------
+	case "LPUSH":
+		if len(cmd.Args) < 2 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'LPUSH' command")
+			return
+		}
+		n, err := c.store.ExecuteLPush(cmd.Args[0], cmd.Args[1:]...)
+		if errors.Is(err, store.ErrWrongType) {
+			_ = c.writer.WriteError("WRONGTYPE Operation against a key holding the wrong kind of value")
+			return
+		}
+		_ = c.writer.WriteInteger(int64(n))
+
+	// ------------------------------------------------------------------
+	// Hash commands
+	// ------------------------------------------------------------------
+	case "HSET":
+		if len(cmd.Args) != 3 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'HSET' command")
+			return
+		}
+		n, err := c.store.ExecuteHSet(cmd.Args[0], cmd.Args[1], cmd.Args[2])
+		if errors.Is(err, store.ErrWrongType) {
+			_ = c.writer.WriteError("WRONGTYPE Operation against a key holding the wrong kind of value")
+			return
+		}
+		_ = c.writer.WriteInteger(int64(n))
+
+	// ------------------------------------------------------------------
+	// Server info
+	// ------------------------------------------------------------------
+	case "COMMAND":
+		// Minimal reply so redis-cli doesn't hang on startup
+		_ = c.writer.WriteArray([]string{})
+
+	default:
+		_ = c.writer.WriteError("ERR unknown command '" + strings.ToLower(cmd.Name) + "'")
+	}
+}
+
+// isConnectionReset returns true for broken-pipe / connection-reset errors
+// that mean the client went away — not a bug we need to log loudly.
+func isConnectionReset(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "use of closed network connection")
+}
