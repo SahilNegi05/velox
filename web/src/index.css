@@ -1,68 +1,88 @@
-:root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-  color-scheme: light dark;
-  color: rgba(255, 255, 255, 0.87);
-  background-color: #242424;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover {
-  color: #535bf2;
-}
-
-body {
-  margin: 0;
-  display: flex;
-  place-items: center;
-  min-width: 320px;
-  min-height: 100vh;
-}
-
-h1 {
-  font-size: 3.2em;
-  line-height: 1.1;
-}
-
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  background-color: #1a1a1a;
-  cursor: pointer;
-  transition: border-color 0.25s;
-}
-button:hover {
-  border-color: #646cff;
-}
-button:focus,
-button:focus-visible {
-  outline: 4px auto -webkit-focus-ring-color;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    color: #213547;
-    background-color: #ffffff;
+@layer base {
+  body {
+    font-family: "Noto Sans", sans-serif;
   }
-  a:hover {
-    color: #747bff;
+  h1, h2, h3, h4, h5, h6 {
+    font-family: "Space Grotesk", sans-serif;
   }
-  button {
-    background-color: #f9f9f9;
+}
+
+@layer utilities {
+  .text-glow {
+    text-shadow: 0 0 30px rgba(0, 243, 255, 0.6);
   }
+  .glass-panel {
+    background: rgba(15, 15, 19, 0.6);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(30, 30, 36, 0.4);
+    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+  }
+  .scene-3d {
+    perspective: 1200px;
+    transform-style: preserve-3d;
+  }
+  .card-3d {
+    transform-style: preserve-3d;
+    transition: transform 0.5s ease-out;
+    background: rgba(10, 10, 15, 0.4);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(0, 243, 255, 0.2);
+    box-shadow: 
+      0 0 15px rgba(0, 243, 255, 0.1),
+      inset 0 0 20px rgba(157, 78, 221, 0.05);
+  }
+  .card-3d:hover {
+    transform: translateZ(20px) rotateX(2deg) rotateY(-2deg);
+    border-color: rgba(0, 243, 255, 0.6);
+    box-shadow: 
+      0 20px 40px rgba(0,0,0,0.8),
+      0 0 30px rgba(0, 243, 255, 0.3),
+      inset 0 0 20px rgba(157, 78, 221, 0.2);
+  }
+  .wireframe-bg {
+    background-image: 
+      linear-gradient(rgba(0, 243, 255, 0.1) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(157, 78, 221, 0.1) 1px, transparent 1px);
+    background-size: 40px 40px;
+    transform: perspective(500px) rotateX(60deg) translateY(-100px) scale(2);
+    mask-image: linear-gradient(to bottom, transparent, black 20%, black 80%, transparent);
+    -webkit-mask-image: linear-gradient(to bottom, transparent, black 20%, black 80%, transparent);
+  }
+  .floating-element {
+    animation: float 6s ease-in-out infinite;
+  }
+  .floating-element-delayed {
+    animation: float 8s ease-in-out infinite;
+    animation-delay: 1s;
+  }
+  .glow-text {
+    text-shadow: 0 0 20px rgba(0, 243, 255, 0.5);
+  }
+  .glow-box {
+    box-shadow: 0 0 40px -10px rgba(0, 243, 255, 0.15);
+  }
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+}
+::-webkit-scrollbar-track {
+    background: #0a1118; 
+}
+::-webkit-scrollbar-thumb {
+    background: #1e3a4a; 
+    border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #00f3ff; 
+}
+
+@keyframes float {
+  0% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-15px) rotate(1deg); }
+  100% { transform: translateY(0px) rotate(0deg); }
 }

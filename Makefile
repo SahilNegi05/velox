@@ -15,4 +15,4 @@ run-api:
 	go run ./cmd/api/main.go
 
 run-web:
-	cd web && npm install && npm run dev
+	cd web && npmp dev
