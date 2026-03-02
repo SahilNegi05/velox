@@ -16,7 +16,7 @@ run-api:
 	go run ./cmd/api/main.go
 
 run-web:
-	cd web && npmp dev
+	cd web && pnpm dev
 
 migrate:
 	go run ./cmd/migrate/main.go

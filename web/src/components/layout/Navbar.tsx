@@ -9,9 +9,9 @@ export function Navbar() {
     <header className="sticky top-0 z-50 glass-panel border-b border-border-dark px-6 py-4">
       <div className="max-w-7xl mx-auto flex items-center justify-between">
         {/* Brand */}
-        <Link to="/" className="flex items-center gap-3 text-white">
-          <div className="size-8 text-primary drop-shadow-[0_0_10px_rgba(0,243,255,0.8)]">
-            <Logo />
+        <Link to="/" className="flex items-center gap-2 text-white">
+          <div className="size-14 text-primary drop-shadow-[0_0_10px_rgba(0,243,255,0.8)]">
+            <Logo className="w-full h-full" />
           </div>
           <span className="text-white text-xl font-bold tracking-tight">{APP_NAME}</span>
         </Link>

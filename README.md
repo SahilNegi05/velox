@@ -4611,3 +4611,553 @@ func handleError(err error, ctx context.Context) {
 - Log volume manageable (<10GB/day at baseline)
 
 **Time estimate:** 1 week
+
+---
+
+## Phase 7: Documentation & Launch (Weeks 19-22)
+
+### Step 25: Documentation & API Reference
+
+**What we'll do:**
+
+1. Write comprehensive API reference documentation
+2. Create getting-started guides with code samples
+3. Build interactive API explorer (Swagger/OpenAPI)
+4. Document all supported Redis commands
+5. Write deployment and operations runbooks
+6. Create architecture decision records (ADRs)
+
+**Why this matters:**
+Documentation is the first thing potential users see. Poor docs mean no adoption. API references enable self-service integration. Operations runbooks reduce incident response time. ADRs help future developers (including yourself) understand why decisions were made.
+
+**Detailed implementation:**
+
+**File: `docs/API.md`**
+
+```markdown
+# ByteJar API Reference
+
+## Base URL
+
+- Production: `https://api.bytejar.io/api/v1`
+- Staging: `https://staging-api.bytejar.io/api/v1`
+
+## Authentication
+
+All API requests require a Bearer token in the `Authorization` header:
+```
+
+Authorization: Bearer <access_token>
+
+````
+
+## Endpoints
+
+### Auth
+
+#### POST /auth/signup
+Create a new account.
+
+**Request Body:**
+| Field | Type | Required | Description |
+|---|---|---|---|
+| name | string | Yes | Full name |
+| email | string | Yes | Email address |
+| password | string | Yes | Min 8 characters |
+
+**Response (201):**
+```json
+{
+    "user_id": "usr_abc123",
+    "access_token": "eyJhbG...",
+    "refresh_token": "a1b2c3d4..."
+}
+````
+
+### Tenants
+
+#### POST /tenants
+
+Create a new Redis instance.
+
+**Request Body:**
+| Field | Type | Required | Description |
+|---|---|---|---|
+| name | string | Yes | Instance name |
+| plan | string | Yes | `free`, `pro`, or `enterprise` |
+| region | string | No | `us-east-1` (default) |
+
+#### GET /tenants
+
+List all your Redis instances.
+
+#### GET /tenants/:id/metrics
+
+Get current metrics for a tenant.
+
+**Query Parameters:**
+| Param | Type | Default | Description |
+|---|---|---|---|
+| range | string | 1h | Time range: 1h, 6h, 24h, 7d, 30d |
+
+````
+
+**File: `docs/REDIS_COMMANDS.md`**
+
+```markdown
+# Supported Redis Commands
+
+## String Commands
+| Command | Syntax | Description |
+|---|---|---|
+| GET | `GET key` | Get value by key |
+| SET | `SET key value [EX seconds]` | Set key to value with optional TTL |
+| DEL | `DEL key [key ...]` | Delete one or more keys |
+| EXISTS | `EXISTS key` | Check if key exists (returns 0 or 1) |
+| TTL | `TTL key` | Get remaining TTL in seconds |
+| EXPIRE | `EXPIRE key seconds` | Set TTL on existing key |
+| KEYS | `KEYS pattern` | List keys matching glob pattern |
+
+## List Commands
+| Command | Syntax | Description |
+|---|---|---|
+| LPUSH | `LPUSH key value [value ...]` | Prepend values to list |
+
+## Hash Commands
+| Command | Syntax | Description |
+|---|---|---|
+| HSET | `HSET key field value` | Set hash field |
+
+## Server Commands
+| Command | Syntax | Description |
+|---|---|---|
+| AUTH | `AUTH api_key` | Authenticate with API key |
+| PING | `PING` | Health check (returns PONG) |
+| INFO | `INFO` | Server information |
+````
+
+**File: `docs/DEPLOYMENT.md`**
+
+```markdown
+# Deployment Guide
+
+## Prerequisites
+
+- Docker & Docker Compose
+- PostgreSQL 16+
+- (Optional) Kubernetes cluster
+
+## Quick Start (Docker Compose)
+
+1. Clone the repository
+2. Copy `.env.example` to `.env` and configure
+3. Run: `docker compose -f deployments/docker-compose.yml up -d`
+4. Run migrations: `docker compose exec migrate /bytejar-api migrate`
+5. Open the dashboard: http://localhost:3000
+
+## Production Deployment (Kubernetes)
+
+1. Create namespace: `kubectl create namespace bytejar`
+2. Create secrets: `kubectl create secret generic bytejar-secrets ...`
+3. Apply manifests: `kubectl apply -f deployments/kubernetes/`
+4. Verify: `kubectl get pods -n bytejar`
+
+## Environment Variables
+
+| Variable          | Required | Default | Description                   |
+| ----------------- | -------- | ------- | ----------------------------- |
+| DATABASE_URL      | Yes      | -       | PostgreSQL connection string  |
+| JWT_SECRET        | Yes      | -       | Secret for signing JWT tokens |
+| SERVER_ADDR       | No       | :6380   | TCP address for cache server  |
+| API_ADDR          | No       | :8080   | HTTP address for REST API     |
+| SNAPSHOT_DIR      | No       | ./data  | Directory for snapshots       |
+| STRIPE_SECRET_KEY | No       | -       | Stripe API key                |
+| SENTRY_DSN        | No       | -       | Sentry error tracking DSN     |
+| LOG_LEVEL         | No       | info    | debug, info, warn, error      |
+| LOG_FORMAT        | No       | text    | text or json                  |
+```
+
+**Testing strategy:**
+
+- API docs validated against actual endpoints
+- Code samples tested for accuracy
+- Links and cross-references verified
+- Docs reviewed by someone unfamiliar with the project
+
+**Success criteria:**
+
+- New user can go from zero to first API call in <10 minutes
+- All endpoints documented with request/response examples
+- Runbooks cover all common operational scenarios
+- Architecture decisions are recorded and justified
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 26: Monitoring & Alerting
+
+**What we'll do:**
+
+1. Set up Grafana dashboards for system metrics
+2. Configure Prometheus alerting rules
+3. Build PagerDuty/Slack integration for critical alerts
+4. Create SLA monitoring dashboard
+5. Implement health check aggregation
+6. Build status page for customers
+
+**Why this matters:**
+Monitoring tells you about problems before your users complain about them. Alerting wakes you up when something is broken. SLA dashboards prove your reliability to customers. A status page builds trust and reduces support load during incidents.
+
+**Detailed implementation:**
+
+**Prometheus alerting rules:**
+
+```yaml
+# File: deployments/monitoring/alerts.yml
+
+groups:
+  - name: bytejar-alerts
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(redis_operations_total{error="true"}[5m]))
+          / sum(rate(redis_operations_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error rate above 5% for 5 minutes"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            rate(redis_latency_bucket[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 latency above 10ms for 10 minutes"
+
+      - alert: MemoryQuotaNearLimit
+        expr: |
+          redis_memory_bytes / redis_memory_quota_bytes > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tenant {{ $labels.tenant }} at 90% memory quota"
+
+      - alert: ServerDown
+        expr: up{job="bytejar-server"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ByteJar server instance down"
+```
+
+**Grafana dashboard panels:**
+
+| Panel              | Metric                                        | Type        |
+| ------------------ | --------------------------------------------- | ----------- |
+| Operations/sec     | `rate(redis_operations_total[1m])`            | Time series |
+| P95 Latency        | `histogram_quantile(0.95, ...)`               | Time series |
+| Memory Usage       | `redis_memory_bytes`                          | Gauge       |
+| Active Connections | `redis_connections_active`                    | Stat        |
+| Error Rate         | `redis_errors_total / redis_operations_total` | Gauge       |
+| Top Tenants by Ops | `topk(10, rate(redis_operations_total[5m]))`  | Bar chart   |
+
+**Testing strategy:**
+
+- Fire test alerts and verify routing
+- Simulate high-error scenarios and verify alerting triggers
+- Load test monitoring pipeline (100K metrics/min)
+- Validate dashboard accuracy against known data
+
+**Success criteria:**
+
+- Alerts fire within 5 minutes of threshold breach
+- Dashboards load in <3 seconds
+- Zero false positives in alerting rules
+- Status page updates automatically during incidents
+
+**Time estimate:** 1 week
+
+---
+
+### Step 27: Backup & Disaster Recovery
+
+**What we'll do:**
+
+1. Implement automated daily backups of PostgreSQL
+2. Build snapshot backup rotation (keep last 7 daily, 4 weekly, 12 monthly)
+3. Create disaster recovery playbook
+4. Implement cross-region backup replication
+5. Build point-in-time recovery (PITR) for PostgreSQL
+6. Test recovery procedures regularly
+
+**Why this matters:**
+Data loss is catastrophic for a SaaS business. Backups are your insurance policy. But backups are worthless if you can't restore from them—tested disaster recovery procedures are just as important as the backups themselves. Regulatory compliance (SOC2, GDPR) also requires documented backup procedures.
+
+**Detailed implementation:**
+
+**File: `scripts/backup.sh`**
+
+```bash
+#!/bin/bash
+set -euo pipefail
+
+# Configuration
+BACKUP_DIR="/var/backups/bytejar"
+S3_BUCKET="s3://bytejar-backups"
+RETENTION_DAILY=7
+RETENTION_WEEKLY=4
+RETENTION_MONTHLY=12
+DATE=$(date +%Y-%m-%d_%H%M%S)
+DAY_OF_WEEK=$(date +%u)
+DAY_OF_MONTH=$(date +%d)
+
+# 1. PostgreSQL backup
+echo "==> Backing up PostgreSQL..."
+pg_dump "$DATABASE_URL" | gzip > "${BACKUP_DIR}/pg_${DATE}.sql.gz"
+
+# 2. Snapshot files backup
+echo "==> Backing up snapshots..."
+tar czf "${BACKUP_DIR}/snapshots_${DATE}.tar.gz" \
+    -C /var/lib/bytejar snapshots/
+
+# 3. Upload to S3
+echo "==> Uploading to S3..."
+aws s3 cp "${BACKUP_DIR}/pg_${DATE}.sql.gz" \
+    "${S3_BUCKET}/daily/pg_${DATE}.sql.gz"
+aws s3 cp "${BACKUP_DIR}/snapshots_${DATE}.tar.gz" \
+    "${S3_BUCKET}/daily/snapshots_${DATE}.tar.gz"
+
+# Weekly backup (on Sundays)
+if [ "$DAY_OF_WEEK" -eq 7 ]; then
+    aws s3 cp "${BACKUP_DIR}/pg_${DATE}.sql.gz" \
+        "${S3_BUCKET}/weekly/pg_${DATE}.sql.gz"
+fi
+
+# Monthly backup (on 1st of month)
+if [ "$DAY_OF_MONTH" -eq "01" ]; then
+    aws s3 cp "${BACKUP_DIR}/pg_${DATE}.sql.gz" \
+        "${S3_BUCKET}/monthly/pg_${DATE}.sql.gz"
+fi
+
+# 4. Cleanup old local backups
+find "${BACKUP_DIR}" -name "*.gz" -mtime +7 -delete
+
+# 5. Cleanup old S3 backups
+aws s3 ls "${S3_BUCKET}/daily/" | while read -r line; do
+    file_date=$(echo "$line" | awk '{print $1}')
+    if [[ $(date -d "$file_date" +%s) -lt $(date -d "-${RETENTION_DAILY} days" +%s) ]]; then
+        file_name=$(echo "$line" | awk '{print $4}')
+        aws s3 rm "${S3_BUCKET}/daily/${file_name}"
+    fi
+done
+
+echo "==> Backup complete: ${DATE}"
+```
+
+**Disaster recovery runbook:**
+
+```markdown
+## Disaster Recovery Procedures
+
+### Scenario 1: Single Tenant Data Loss
+
+1. Identify the affected tenant: `bytejar tenant info <tenant-id>`
+2. Find the latest snapshot: `ls /var/lib/bytejar/snapshots/<tenant-id>/`
+3. Restore from snapshot: `bytejar admin restore <tenant-id> <snapshot-path>`
+4. Verify integrity: `bytejar admin verify <tenant-id>`
+
+### Scenario 2: Complete Database Loss
+
+1. Provision new PostgreSQL instance
+2. Download latest backup: `aws s3 cp s3://bytejar-backups/daily/pg_latest.sql.gz .`
+3. Restore: `gunzip -c pg_latest.sql.gz | psql $NEW_DATABASE_URL`
+4. Update DATABASE_URL in config/secrets
+5. Restart all services: `kubectl rollout restart deployment -n bytejar`
+6. Verify all tenants: `bytejar admin health-check --all`
+
+### Scenario 3: Complete Cluster Failure
+
+1. Follow Scenario 2 for database
+2. Restore snapshots from S3: `aws s3 sync s3://bytejar-backups/snapshots/ /data/`
+3. Deploy services to new cluster
+4. Verify end-to-end: send test commands to each tenant
+5. Update DNS to point to new cluster
+```
+
+**Testing strategy:**
+
+- Monthly restore drills from backups
+- Test backup integrity (download and verify checksums)
+- Time the full recovery procedure (target: <1 hour)
+- Test cross-region failover
+
+**Success criteria:**
+
+- Automated backups run daily without failures
+- Recovery Point Objective (RPO): <24 hours
+- Recovery Time Objective (RTO): <1 hour
+- Backup integrity verified weekly
+
+**Time estimate:** 1 week
+
+---
+
+### Step 28: Launch Checklist & Production Go-Live
+
+**What we'll do:**
+
+1. Complete pre-launch security review
+2. Run full load test at expected production scale
+3. Set up production environment with all services
+4. Configure DNS and SSL certificates
+5. Enable monitoring and alerting
+6. Prepare rollback plan
+7. Communicate launch to stakeholders
+
+**Why this matters:**
+A bad launch can kill a product. This checklist ensures nothing is missed. Each item is a potential point of failure that, if overlooked, could cause downtime, data loss, or security breaches. A successful launch builds momentum and confidence.
+
+**Pre-launch checklist:**
+
+```markdown
+## 🚀 ByteJar Launch Checklist
+
+### Security
+
+- [ ] All secrets rotated from development values
+- [ ] TLS configured and tested (SSL Labs A+ rating)
+- [ ] OWASP ZAP scan completed with zero critical findings
+- [ ] Database credentials use least-privilege accounts
+- [ ] JWT secret is cryptographically random (≥64 bytes)
+- [ ] Stripe webhook secret configured
+- [ ] Rate limiting enabled on all public endpoints
+- [ ] CORS configured for production domains only
+
+### Infrastructure
+
+- [ ] Production PostgreSQL with automated backups
+- [ ] Kubernetes cluster sized for expected load
+- [ ] HPA configured on API deployments
+- [ ] PersistentVolumes provisioned for snapshot data
+- [ ] Ingress with TLS termination working
+- [ ] DNS records configured (A, CNAME)
+- [ ] CDN configured for web dashboard
+
+### Monitoring
+
+- [ ] Prometheus scraping all services
+- [ ] Grafana dashboards deployed
+- [ ] Alert rules configured and tested
+- [ ] PagerDuty/Slack integration working
+- [ ] Status page live and monitoring configured
+- [ ] Log aggregation pipeline functional
+
+### Data
+
+- [ ] All migrations applied to production database
+- [ ] Default plans seeded (Free, Pro, Enterprise)
+- [ ] Backup schedule verified (daily, off-site)
+- [ ] Disaster recovery plan tested
+- [ ] Data retention policies configured
+
+### Application
+
+- [ ] All CI/CD tests passing on main branch
+- [ ] Docker images built and tagged for production
+- [ ] Feature flags configured
+- [ ] Error tracking (Sentry) configured
+- [ ] API rate limiting thresholds set
+- [ ] Graceful shutdown tested
+
+### Business
+
+- [ ] Stripe products and prices configured
+- [ ] Webhook endpoints registered
+- [ ] Terms of Service and Privacy Policy published
+- [ ] Support email configured
+- [ ] Documentation published and reviewed
+- [ ] Domain registered and DNS propagated
+
+### Go-Live Steps
+
+1. → Deploy database migrations
+2. → Deploy server instances (2 replicas)
+3. → Deploy API instances (3 replicas)
+4. → Deploy web dashboard
+5. → Run smoke tests against production
+6. → Enable monitoring and alerting
+7. → Switch DNS to production
+8. → Verify SSL certificate
+9. → Create first test tenant and run operations
+10. → 🎉 Announce launch!
+```
+
+**Rollback plan:**
+
+```markdown
+## Rollback Procedure
+
+If critical issues discovered within 24 hours of launch:
+
+1. Revert DNS to maintenance page
+2. Capture logs and metrics for analysis
+3. Revert Kubernetes deployments: `kubectl rollout undo deployment -n bytejar`
+4. Notify affected users via email
+5. Fix issues and re-deploy
+6. Re-run launch checklist
+```
+
+**Success criteria:**
+
+- All checklist items verified
+- Smoke tests pass against production
+- First real user can sign up and use the service
+- No P0/P1 issues within 72 hours of launch
+
+**Time estimate:** 1 week
+
+---
+
+## Project Timeline Summary
+
+| Phase                      | Steps       | Duration    | Focus                                               |
+| -------------------------- | ----------- | ----------- | --------------------------------------------------- |
+| **Phase 1**: Foundation    | Steps 1-3   | Weeks 1-3   | Core data store, RESP protocol, persistence         |
+| **Phase 2**: Multi-Tenancy | Steps 4-6   | Weeks 4-5   | Tenant isolation, auth, quotas                      |
+| **Phase 3**: Observability | Steps 7-8   | Weeks 6-7   | Metrics collection, persistence                     |
+| **Phase 4**: API & Web     | Steps 9-16  | Weeks 8-11  | REST API, middleware, auth, billing, dashboard, CLI |
+| **Phase 5**: Deployment    | Steps 17-19 | Weeks 12-14 | Docker, CI/CD, Kubernetes                           |
+| **Phase 6**: Hardening     | Steps 20-24 | Weeks 15-18 | Client lib, testing, security, performance, logging |
+| **Phase 7**: Launch        | Steps 25-28 | Weeks 19-22 | Docs, monitoring, backups, go-live                  |
+
+**Total estimated timeline:** 22 weeks (~5.5 months)
+
+---
+
+## Key Technology Decisions
+
+| Decision       | Choice                    | Why                                        |
+| -------------- | ------------------------- | ------------------------------------------ |
+| Language       | Go                        | Performance, concurrency, single binary    |
+| Protocol       | RESP                      | Redis client compatibility                 |
+| Database       | PostgreSQL (pgx/v5)       | Relational data, JSON support, reliability |
+| Query Gen      | sqlc                      | Type-safe, compile-time SQL verification   |
+| Frontend       | React + Vite + TypeScript | Modern, fast build, type safety            |
+| Styling        | Tailwind CSS              | Rapid UI development                       |
+| Billing        | Stripe                    | Industry standard, webhook-driven          |
+| Containers     | Docker + Kubernetes       | Standard deployment, auto-scaling          |
+| Monitoring     | Prometheus + Grafana      | Open source, battle-tested                 |
+| Logging        | slog (structured)         | Built-in Go 1.21+, JSON output             |
+| Error Tracking | Sentry                    | Automatic grouping, stack traces           |
+| CI/CD          | GitHub Actions            | Integrated, free for open source           |
+
+---
+
+_This implementation guide was built for the **ByteJar** (go-cache) project. Each step is designed to be completed incrementally with working software at every milestone. Start with Phase 1 and build progressively—don't try to implement everything at once._
