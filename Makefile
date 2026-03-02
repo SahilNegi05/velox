@@ -1,9 +1,10 @@
-.PHONY: build test run-server run-api run-web
+.PHONY: build test run-server run-api run-web migrate
 
 build:
 	go build -o bin/server ./cmd/server
 	go build -o bin/api ./cmd/api
 	go build -o bin/cli ./cmd/cli
+	go build -o bin/migrate ./cmd/migrate
 
 test:
 	go test ./...
@@ -16,3 +17,6 @@ run-api:
 
 run-web:
 	cd web && npmp dev
+
+migrate:
+	go run ./cmd/migrate/main.go

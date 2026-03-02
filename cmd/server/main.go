@@ -15,24 +15,22 @@
 package main
 
 import (
-	"ByteJar/internal/protocol"
-	"ByteJar/internal/store"
 	"log"
 	"net"
 	"os"
 	"time"
-)
 
-const (
-	// snapshotDir is where snapshot files are stored.
-	// Uses a local ./data directory so no root permissions are needed in dev.
-	// Override with an environment variable or config in production.
-	snapshotDir  = "./data"
-	snapshotPath = "./data/snapshot.rdb"
-	listenAddr   = ":6379"
+	"ByteJar/internal/config"
+	"ByteJar/internal/protocol"
+	"ByteJar/internal/store"
 )
 
 func main() {
+	cfg := config.Load()
+	snapshotDir := cfg.SnapshotDir
+	snapshotPath := snapshotDir + "/snapshot.rdb"
+	listenAddr := cfg.ServerAddr
+
 	// 1. Ensure snapshot directory exists
 	if err := os.MkdirAll(snapshotDir, 0755); err != nil {
 		log.Fatalf("could not create snapshot directory %s: %v", snapshotDir, err)

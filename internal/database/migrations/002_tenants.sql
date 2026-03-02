@@ -29,7 +29,7 @@
 --                    CREATE INDEX idx_tenants_active ON tenants(id)
 --                      WHERE deleted_at IS NULL;
 
-CREATE TABLE tenants (
+CREATE TABLE IF NOT EXISTS tenants (
     id VARCHAR(64) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL REFERENCES users(id),
     name VARCHAR(255) NOT NULL,
@@ -43,5 +43,5 @@ CREATE TABLE tenants (
     deleted_at TIMESTAMP
 );
 
-CREATE INDEX idx_tenants_user_id ON tenants(user_id);
-CREATE INDEX idx_tenants_status ON tenants(status);
+CREATE INDEX IF NOT EXISTS idx_tenants_user_id ON tenants(user_id);
+CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status);

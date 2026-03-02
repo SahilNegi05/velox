@@ -774,6 +774,82 @@ type TenantConfig struct {
 
 ---
 
+### Database Setup
+
+**Packages used:**
+
+| Package                                                   | Purpose                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [`github.com/jackc/pgx/v5`](https://github.com/jackc/pgx) | PostgreSQL driver & connection pool — faster and more featureful than `database/sql` |
+| [`github.com/sqlc-dev/sqlc`](https://sqlc.dev)            | Generates type-safe Go code from raw SQL queries — no ORM, no reflection             |
+
+**Install dependencies:**
+
+```bash
+# Add pgx/v5 to the project
+go get github.com/jackc/pgx/v5
+
+# Install the sqlc code generator (CLI tool, not a runtime dep)
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+```
+
+**Project layout after setup:**
+
+```
+internal/database/
+├── migrations/          # Raw .sql migration files (001_*, 002_*, ...)
+├── queries/             # .sql files with named queries for sqlc
+└── db/                  # Auto-generated Go code from sqlc (do not edit by hand)
+```
+
+**sqlc configuration** (`sqlc.yaml` at project root):
+
+```yaml
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "internal/database/queries/"
+    schema: "internal/database/migrations/"
+    gen:
+      go:
+        package: "db"
+        out: "internal/database/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+```
+
+**Workflow for adding a new query:**
+
+1. Write SQL in `internal/database/queries/<feature>.sql` with a `-- name: MyQuery :one/:many/:exec` annotation
+2. Run `sqlc generate` at the project root
+3. Import and call the generated function from `internal/database/db/`
+
+**Connecting with pgx/v5:**
+
+```go
+import (
+    "context"
+    "github.com/jackc/pgx/v5/pgxpool"
+)
+
+func connectDB(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+    pool, err := pgxpool.New(ctx, dsn)
+    if err != nil {
+        return nil, err
+    }
+    if err := pool.Ping(ctx); err != nil {
+        return nil, err
+    }
+    return pool, nil
+}
+```
+
+> **Note:** `pgxpool.Pool` is safe for concurrent use and manages connections automatically. Pass it to `NewTenantRegistry` at boot.
+
+---
+
 ### Step 5: Implement Connection Authentication
 
 **What we'll do:**
@@ -1713,12 +1789,2825 @@ func ShowMetrics(tenantID string) {
 
 ---
 
-## Continue to Step 8?
+### Step 8: Persist Metrics to PostgreSQL
 
-This is getting quite long. Would you like me to continue with the remaining steps (8-28) in the same detail, or would you prefer:
+**What we'll do:**
 
-1. Continue with all remaining steps in full detail
-2. Provide a condensed version of the remaining steps
-3. Focus on specific phases you're most interested in
+1. Design time-series tables for metrics storage
+2. Implement periodic flushing from in-memory collectors to PostgreSQL
+3. Build aggregation queries for dashboard consumption
+4. Add data retention policies (auto-delete metrics older than 90 days)
+5. Create indexes optimized for time-range queries
 
-Let me know how you'd like to proceed!
+**Why this matters:**
+In-memory metrics disappear on restart. Persisting them lets you build historical dashboards, generate billing reports, debug past incidents, and prove SLA compliance. Time-series data also drives product decisions—which features are used, which tenants are growing, which are churning.
+
+**Detailed implementation:**
+
+**File: `internal/database/migrations/004_metrics.sql`**
+
+```sql
+CREATE TABLE IF NOT EXISTS metrics_snapshots (
+    id            BIGSERIAL PRIMARY KEY,
+    tenant_id     VARCHAR(64) NOT NULL REFERENCES tenants(id),
+    captured_at   TIMESTAMP  NOT NULL DEFAULT NOW(),
+
+    -- Operation counters (cumulative since tenant creation)
+    total_ops     BIGINT NOT NULL DEFAULT 0,
+    get_ops       BIGINT NOT NULL DEFAULT 0,
+    set_ops       BIGINT NOT NULL DEFAULT 0,
+    del_ops       BIGINT NOT NULL DEFAULT 0,
+    error_ops     BIGINT NOT NULL DEFAULT 0,
+
+    -- Point-in-time gauges
+    current_memory BIGINT NOT NULL DEFAULT 0,
+    current_keys   BIGINT NOT NULL DEFAULT 0,
+    connections    INT    NOT NULL DEFAULT 0,
+
+    -- Latency percentiles (microseconds)
+    p50_latency   INT NOT NULL DEFAULT 0,
+    p95_latency   INT NOT NULL DEFAULT 0,
+    p99_latency   INT NOT NULL DEFAULT 0,
+
+    -- Network
+    bytes_in      BIGINT NOT NULL DEFAULT 0,
+    bytes_out     BIGINT NOT NULL DEFAULT 0
+);
+
+-- Queries almost always filter by tenant + time range
+CREATE INDEX IF NOT EXISTS idx_metrics_tenant_time
+    ON metrics_snapshots(tenant_id, captured_at DESC);
+
+-- Retention: automatically drop rows older than 90 days
+-- Run via pg_cron or a scheduled job
+-- DELETE FROM metrics_snapshots WHERE captured_at < NOW() - INTERVAL '90 days';
+```
+
+**File: `internal/metrics/storage.go`**
+
+```go
+package metrics
+
+import (
+    "context"
+    "time"
+
+    "github.com/jackc/pgx/v5/pgxpool"
+)
+
+type MetricsStorage struct {
+    pool     *pgxpool.Pool
+    interval time.Duration
+}
+
+func NewMetricsStorage(pool *pgxpool.Pool, interval time.Duration) *MetricsStorage {
+    return &MetricsStorage{pool: pool, interval: interval}
+}
+
+// FlushLoop runs in a goroutine, periodically persisting in-memory metrics.
+func (ms *MetricsStorage) FlushLoop(ctx context.Context, collector *MetricsCollector) {
+    ticker := time.NewTicker(ms.interval)
+    defer ticker.Stop()
+
+    for {
+        select {
+        case <-ctx.Done():
+            // Final flush before shutdown
+            ms.flush(context.Background(), collector)
+            return
+        case <-ticker.C:
+            ms.flush(ctx, collector)
+        }
+    }
+}
+
+func (ms *MetricsStorage) flush(ctx context.Context, collector *MetricsCollector) {
+    collector.tenantMetrics.Range(func(key, value interface{}) bool {
+        tenantID := key.(string)
+        m := value.(*TenantMetrics)
+
+        _, _ = ms.pool.Exec(ctx, `
+            INSERT INTO metrics_snapshots
+                (tenant_id, total_ops, get_ops, set_ops, del_ops, error_ops,
+                 current_memory, current_keys, connections,
+                 p50_latency, p95_latency, p99_latency,
+                 bytes_in, bytes_out)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            tenantID,
+            m.TotalOps.Load(), m.GetOps.Load(), m.SetOps.Load(),
+            m.DelOps.Load(), m.ErrorOps.Load(),
+            m.CurrentMemory.Load(), m.CurrentKeys.Load(), 0,
+            m.LatencyBuckets.Percentile(0.50).Microseconds(),
+            m.LatencyBuckets.Percentile(0.95).Microseconds(),
+            m.LatencyBuckets.Percentile(0.99).Microseconds(),
+            m.BytesIn.Load(), m.BytesOut.Load(),
+        )
+        return true
+    })
+}
+```
+
+**Aggregation queries for dashboards:**
+
+```go
+// File: internal/metrics/aggregator.go
+
+// HourlySummary returns one row per hour for a tenant.
+func (ms *MetricsStorage) HourlySummary(
+    ctx context.Context, tenantID string, from, to time.Time,
+) ([]HourlyRow, error) {
+    rows, err := ms.pool.Query(ctx, `
+        SELECT
+            date_trunc('hour', captured_at) AS hour,
+            MAX(total_ops) - MIN(total_ops) AS ops_delta,
+            AVG(p95_latency)                AS avg_p95,
+            MAX(current_memory)             AS peak_memory,
+            MAX(current_keys)               AS peak_keys
+        FROM metrics_snapshots
+        WHERE tenant_id = $1
+          AND captured_at BETWEEN $2 AND $3
+        GROUP BY hour
+        ORDER BY hour`, tenantID, from, to)
+    if err != nil {
+        return nil, err
+    }
+    defer rows.Close()
+
+    var result []HourlyRow
+    for rows.Next() {
+        var r HourlyRow
+        rows.Scan(&r.Hour, &r.OpsDelta, &r.AvgP95, &r.PeakMemory, &r.PeakKeys)
+        result = append(result, r)
+    }
+    return result, nil
+}
+```
+
+**Testing strategy:**
+
+- Verify flush writes correct values to the database
+- Test aggregation queries with known data
+- Test retention cleanup removes old rows
+- Benchmark flush under 10K+ tenants
+- Test graceful shutdown flushes remaining data
+
+**Success criteria:**
+
+- Metrics survive server restarts
+- Dashboard queries return in <100ms for 90-day ranges
+- Flush adds <1% overhead to normal operations
+- Retention keeps table size manageable
+
+**Time estimate:** 1 week
+
+---
+
+## Phase 4: REST API & Web Layer (Weeks 8-11)
+
+### Step 9: Build the REST API Server
+
+**What we'll do:**
+
+1. Set up an HTTP server using Go's `net/http` and a lightweight router
+2. Define RESTful endpoints for tenant CRUD, metrics, and admin operations
+3. Wire handlers to the `TenantManager` and `MetricsCollector`
+4. Implement proper JSON request/response handling
+5. Add health check and readiness endpoints
+6. Implement graceful shutdown with connection draining
+
+**Why this matters:**
+The REST API is the control plane for your SaaS. Users manage tenants, view metrics, and configure settings through this API. The web dashboard and CLI tool depend on it. A well-designed API also enables third-party integrations and automation.
+
+**Detailed implementation:**
+
+**File: `internal/api/routes.go`**
+
+```go
+package api
+
+import (
+    "net/http"
+
+    "ByteJar/internal/api/handlers"
+    "ByteJar/internal/api/middleware"
+    "ByteJar/internal/metrics"
+    "ByteJar/internal/tenant"
+)
+
+type Server struct {
+    mux     *http.ServeMux
+    manager *tenant.TenantManager
+    metrics *metrics.MetricsCollector
+}
+
+func NewServer(
+    manager *tenant.TenantManager,
+    mc *metrics.MetricsCollector,
+) *Server {
+    s := &Server{
+        mux:     http.NewServeMux(),
+        manager: manager,
+        metrics: mc,
+    }
+    s.registerRoutes()
+    return s
+}
+
+func (s *Server) registerRoutes() {
+    // Health
+    s.mux.HandleFunc("GET /healthz",  handlers.HealthCheck)
+    s.mux.HandleFunc("GET /readyz",   handlers.ReadinessCheck)
+
+    // Auth
+    s.mux.HandleFunc("POST /api/v1/auth/signup",  handlers.Signup)
+    s.mux.HandleFunc("POST /api/v1/auth/login",   handlers.Login)
+    s.mux.HandleFunc("POST /api/v1/auth/refresh",  handlers.RefreshToken)
+
+    // Tenants (protected)
+    s.mux.Handle("POST   /api/v1/tenants",
+        middleware.Auth(http.HandlerFunc(handlers.CreateTenant)))
+    s.mux.Handle("GET    /api/v1/tenants",
+        middleware.Auth(http.HandlerFunc(handlers.ListTenants)))
+    s.mux.Handle("GET    /api/v1/tenants/{id}",
+        middleware.Auth(http.HandlerFunc(handlers.GetTenant)))
+    s.mux.Handle("DELETE /api/v1/tenants/{id}",
+        middleware.Auth(http.HandlerFunc(handlers.DeleteTenant)))
+
+    // API Keys
+    s.mux.Handle("POST   /api/v1/tenants/{id}/api-keys",
+        middleware.Auth(http.HandlerFunc(handlers.CreateAPIKey)))
+    s.mux.Handle("GET    /api/v1/tenants/{id}/api-keys",
+        middleware.Auth(http.HandlerFunc(handlers.ListAPIKeys)))
+    s.mux.Handle("DELETE /api/v1/tenants/{id}/api-keys/{keyID}",
+        middleware.Auth(http.HandlerFunc(handlers.RevokeAPIKey)))
+
+    // Metrics
+    s.mux.Handle("GET /api/v1/tenants/{id}/metrics",
+        middleware.Auth(http.HandlerFunc(handlers.GetMetrics)))
+    s.mux.Handle("GET /api/v1/tenants/{id}/metrics/history",
+        middleware.Auth(http.HandlerFunc(handlers.GetMetricsHistory)))
+
+    // Prometheus scrape endpoint (no auth — use network policy)
+    s.mux.HandleFunc("GET /metrics", handlers.PrometheusMetrics)
+}
+
+func (s *Server) Handler() http.Handler {
+    return middleware.Chain(
+        s.mux,
+        middleware.RequestID,
+        middleware.Logger,
+        middleware.Recovery,
+        middleware.CORS,
+        middleware.RateLimit,
+    )
+}
+```
+
+**File: `cmd/api/main.go` (updated)**
+
+```go
+func main() {
+    cfg := config.Load()
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    pool, _ := database.Connect(ctx, cfg.DatabaseURL)
+    defer pool.Close()
+
+    registry := tenant.NewTenantRegistry(pool)
+    manager  := tenant.NewTenantManager(registry)
+    mc       := metrics.NewMetricsCollector()
+
+    apiServer := api.NewServer(manager, mc)
+
+    srv := &http.Server{
+        Addr:         cfg.APIAddr,
+        Handler:      apiServer.Handler(),
+        ReadTimeout:  15 * time.Second,
+        WriteTimeout: 15 * time.Second,
+        IdleTimeout:  60 * time.Second,
+    }
+
+    // Graceful shutdown
+    go func() {
+        quit := make(chan os.Signal, 1)
+        signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+        <-quit
+        shutdownCtx, shutdownCancel := context.WithTimeout(
+            context.Background(), 30*time.Second)
+        defer shutdownCancel()
+        srv.Shutdown(shutdownCtx)
+        cancel()
+    }()
+
+    log.Printf("API server listening on %s", cfg.APIAddr)
+    srv.ListenAndServe()
+}
+```
+
+**Handler implementation pattern:**
+
+```go
+// File: internal/api/handlers/tenants.go
+
+func CreateTenant(w http.ResponseWriter, r *http.Request) {
+    var req struct {
+        Name string `json:"name"`
+        Plan string `json:"plan"`
+    }
+    if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+        writeJSON(w, http.StatusBadRequest, Error{Message: "invalid body"})
+        return
+    }
+
+    userID := middleware.UserIDFromContext(r.Context())
+
+    tenant, err := manager.CreateTenant(userID, req.Name, plans[req.Plan])
+    if err != nil {
+        writeJSON(w, http.StatusInternalServerError, Error{Message: err.Error()})
+        return
+    }
+
+    writeJSON(w, http.StatusCreated, tenant)
+}
+
+func writeJSON(w http.ResponseWriter, status int, data interface{}) {
+    w.Header().Set("Content-Type", "application/json")
+    w.WriteHeader(status)
+    json.NewEncoder(w).Encode(data)
+}
+```
+
+**Testing strategy:**
+
+- Integration tests for every endpoint using `httptest`
+- Test request validation and error responses
+- Test auth-protected routes reject unauthenticated requests
+- Load test with `hey` or `wrk` (target: 5K req/s per instance)
+
+**Success criteria:**
+
+- All endpoints return correct status codes and JSON
+- Graceful shutdown drains in-flight requests
+- API responds in <50ms for tenant CRUD operations
+- Prometheus endpoint is scrapable
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 10: Implement API Middleware Stack
+
+**What we'll do:**
+
+1. Build request ID middleware for distributed tracing
+2. Implement structured request/response logging
+3. Add CORS handling for web dashboard
+4. Create panic recovery middleware
+5. Build per-user rate limiting middleware
+6. Implement JWT validation middleware
+
+**Why this matters:**
+Middleware provides cross-cutting concerns without polluting handler logic. Logging gives you observability, rate limiting protects your API, CORS enables your frontend, and recovery prevents one bad request from crashing the entire server.
+
+**Detailed implementation:**
+
+**File: `internal/api/middleware/logging.go`**
+
+```go
+package middleware
+
+import (
+    "log"
+    "net/http"
+    "time"
+
+    "github.com/google/uuid"
+)
+
+type contextKey string
+
+const RequestIDKey contextKey = "request_id"
+
+func RequestID(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        id := uuid.New().String()
+        ctx := context.WithValue(r.Context(), RequestIDKey, id)
+        w.Header().Set("X-Request-ID", id)
+        next.ServeHTTP(w, r.WithContext(ctx))
+    })
+}
+
+func Logger(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        start := time.Now()
+        ww := &responseWriter{ResponseWriter: w, statusCode: 200}
+
+        next.ServeHTTP(ww, r)
+
+        log.Printf("[%s] %s %s %d %s",
+            r.Context().Value(RequestIDKey),
+            r.Method,
+            r.URL.Path,
+            ww.statusCode,
+            time.Since(start),
+        )
+    })
+}
+
+func Recovery(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        defer func() {
+            if err := recover(); err != nil {
+                log.Printf("PANIC: %v", err)
+                http.Error(w, "Internal Server Error", 500)
+            }
+        }()
+        next.ServeHTTP(w, r)
+    })
+}
+
+// Chain applies middlewares in order (outermost first).
+func Chain(h http.Handler, middlewares ...func(http.Handler) http.Handler) http.Handler {
+    for i := len(middlewares) - 1; i >= 0; i-- {
+        h = middlewares[i](h)
+    }
+    return h
+}
+```
+
+**File: `internal/api/middleware/ratelimit.go`**
+
+```go
+package middleware
+
+import (
+    "net/http"
+    "sync"
+    "time"
+
+    "golang.org/x/time/rate"
+)
+
+type visitor struct {
+    limiter  *rate.Limiter
+    lastSeen time.Time
+}
+
+var (
+    visitors = make(map[string]*visitor)
+    vmu      sync.Mutex
+)
+
+func getVisitor(ip string) *rate.Limiter {
+    vmu.Lock()
+    defer vmu.Unlock()
+
+    v, exists := visitors[ip]
+    if !exists {
+        limiter := rate.NewLimiter(rate.Limit(100), 200) // 100 req/s, burst 200
+        visitors[ip] = &visitor{limiter: limiter, lastSeen: time.Now()}
+        return limiter
+    }
+
+    v.lastSeen = time.Now()
+    return v.limiter
+}
+
+func RateLimit(next http.Handler) http.Handler {
+    // Cleanup goroutine — evict stale entries every 3 minutes
+    go func() {
+        for range time.Tick(3 * time.Minute) {
+            vmu.Lock()
+            for ip, v := range visitors {
+                if time.Since(v.lastSeen) > 5*time.Minute {
+                    delete(visitors, ip)
+                }
+            }
+            vmu.Unlock()
+        }
+    }()
+
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        limiter := getVisitor(r.RemoteAddr)
+        if !limiter.Allow() {
+            http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+            return
+        }
+        next.ServeHTTP(w, r)
+    })
+}
+```
+
+**File: `internal/api/middleware/auth.go`**
+
+```go
+package middleware
+
+import (
+    "context"
+    "net/http"
+    "strings"
+
+    "ByteJar/internal/auth"
+)
+
+const UserIDContextKey contextKey = "user_id"
+
+func Auth(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        header := r.Header.Get("Authorization")
+        if header == "" {
+            http.Error(w, "missing authorization", http.StatusUnauthorized)
+            return
+        }
+
+        token := strings.TrimPrefix(header, "Bearer ")
+        claims, err := auth.VerifyJWT(token)
+        if err != nil {
+            http.Error(w, "invalid token", http.StatusUnauthorized)
+            return
+        }
+
+        ctx := context.WithValue(r.Context(), UserIDContextKey, claims.UserID)
+        next.ServeHTTP(w, r.WithContext(ctx))
+    })
+}
+
+func UserIDFromContext(ctx context.Context) string {
+    v, _ := ctx.Value(UserIDContextKey).(string)
+    return v
+}
+```
+
+**Testing strategy:**
+
+- Test each middleware in isolation with `httptest`
+- Test middleware chain ordering
+- Test rate limiter with burst traffic
+- Test auth middleware with valid/invalid/expired tokens
+
+**Success criteria:**
+
+- Every request gets a unique X-Request-ID header
+- Rate limiter blocks excessive traffic without affecting normal users
+- Auth middleware correctly rejects unauthenticated requests
+- Panics are caught and returned as 500 errors
+
+**Time estimate:** 1 week
+
+---
+
+### Step 11: Implement User Authentication Flows
+
+**What we'll do:**
+
+1. Build user signup with email/password (bcrypt hashing)
+2. Implement login flow returning JWT access + refresh tokens
+3. Add token refresh endpoint
+4. Build password reset flow with email tokens
+5. Add email verification (optional, recommended)
+6. Implement account deletion with cascade cleanup
+
+**Why this matters:**
+Authentication is the gateway to your product. Users must be able to create accounts, log in securely, and manage their credentials. JWT tokens enable stateless authentication across your API and web dashboard. Getting auth wrong is a security disaster—data breaches, unauthorized access, and legal liability.
+
+**Detailed implementation:**
+
+**File: `internal/auth/password.go`**
+
+```go
+package auth
+
+import (
+    "golang.org/x/crypto/bcrypt"
+)
+
+const bcryptCost = 12
+
+func HashPassword(password string) (string, error) {
+    bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+    return string(bytes), err
+}
+
+func CheckPassword(password, hash string) bool {
+    err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
+    return err == nil
+}
+```
+
+**File: `internal/auth/jwt.go`**
+
+```go
+package auth
+
+import (
+    "crypto/rand"
+    "encoding/hex"
+    "errors"
+    "time"
+
+    "github.com/golang-jwt/jwt/v5"
+)
+
+var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
+
+type Claims struct {
+    UserID string `json:"user_id"`
+    Email  string `json:"email"`
+    jwt.RegisteredClaims
+}
+
+func IssueTokenPair(userID, email string) (access, refresh string, err error) {
+    // Access token — short-lived (15 min)
+    accessClaims := Claims{
+        UserID: userID,
+        Email:  email,
+        RegisteredClaims: jwt.RegisteredClaims{
+            ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute)),
+            IssuedAt:  jwt.NewNumericDate(time.Now()),
+            Issuer:    "bytejar",
+        },
+    }
+    accessToken := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
+    access, err = accessToken.SignedString(jwtSecret)
+    if err != nil {
+        return
+    }
+
+    // Refresh token — long-lived (7 days), opaque random string
+    b := make([]byte, 32)
+    rand.Read(b)
+    refresh = hex.EncodeToString(b)
+    return
+}
+
+func VerifyJWT(tokenString string) (*Claims, error) {
+    token, err := jwt.ParseWithClaims(tokenString, &Claims{},
+        func(t *jwt.Token) (interface{}, error) {
+            return jwtSecret, nil
+        })
+    if err != nil {
+        return nil, err
+    }
+
+    claims, ok := token.Claims.(*Claims)
+    if !ok || !token.Valid {
+        return nil, errors.New("invalid token")
+    }
+    return claims, nil
+}
+```
+
+**File: `internal/api/handlers/auth.go`**
+
+```go
+package handlers
+
+import (
+    "encoding/json"
+    "net/http"
+
+    "ByteJar/internal/auth"
+)
+
+func Signup(w http.ResponseWriter, r *http.Request) {
+    var req struct {
+        Name     string `json:"name"`
+        Email    string `json:"email"`
+        Password string `json:"password"`
+    }
+    json.NewDecoder(r.Body).Decode(&req)
+
+    // Validate input
+    if len(req.Password) < 8 {
+        writeJSON(w, 400, Error{Message: "password must be at least 8 characters"})
+        return
+    }
+
+    hash, _ := auth.HashPassword(req.Password)
+
+    // Insert into database
+    userID := generateID("usr")
+    // db.Exec("INSERT INTO users ...")
+
+    // Issue tokens
+    access, refresh, _ := auth.IssueTokenPair(userID, req.Email)
+
+    writeJSON(w, 201, map[string]string{
+        "user_id":       userID,
+        "access_token":  access,
+        "refresh_token": refresh,
+    })
+}
+
+func Login(w http.ResponseWriter, r *http.Request) {
+    var req struct {
+        Email    string `json:"email"`
+        Password string `json:"password"`
+    }
+    json.NewDecoder(r.Body).Decode(&req)
+
+    // Look up user by email
+    // user := db.QueryRow("SELECT id, password_hash FROM users WHERE email = $1", req.Email)
+
+    // if !auth.CheckPassword(req.Password, user.PasswordHash) {
+    //     writeJSON(w, 401, Error{Message: "invalid credentials"})
+    //     return
+    // }
+
+    // access, refresh, _ := auth.IssueTokenPair(user.ID, req.Email)
+    // writeJSON(w, 200, map[string]string{...})
+}
+```
+
+**Testing strategy:**
+
+- Test signup with valid and invalid inputs
+- Test login with correct and incorrect passwords
+- Test JWT token expiration and refresh flow
+- Test password hashing produces unique outputs
+- Security audit: SQL injection, timing attacks on password comparison
+
+**Success criteria:**
+
+- Passwords never stored in plaintext
+- JWT tokens expire and can be refreshed
+- Failed login doesn't reveal whether email exists
+- Signup prevents duplicate emails
+
+**Time estimate:** 1 week
+
+---
+
+### Step 12: Database Schema for Plans & Billing
+
+**What we'll do:**
+
+1. Create the plans table with pricing tiers and quota definitions
+2. Add billing-related columns to the tenants table
+3. Design the invoices and usage_records tables
+4. Seed default plans (Free, Pro, Enterprise)
+5. Build plan upgrade/downgrade logic
+
+**Why this matters:**
+Plans define your business model. Every tenant is associated with a plan that determines their quotas. The billing schema enables metered billing, tracks usage, and generates invoices. Getting this schema right upfront saves painful migrations later.
+
+**Detailed implementation:**
+
+**File: `internal/database/migrations/003_plans.sql`**
+
+```sql
+CREATE TABLE IF NOT EXISTS plans (
+    id              VARCHAR(32) PRIMARY KEY,
+    name            VARCHAR(100) NOT NULL,
+    description     TEXT,
+
+    -- Pricing
+    price_cents     INT NOT NULL DEFAULT 0,       -- monthly price in cents
+    billing_period  VARCHAR(20) DEFAULT 'monthly', -- monthly, yearly
+
+    -- Quotas (mirrored into tenant.Quota on assignment)
+    max_memory      BIGINT NOT NULL,
+    max_keys        BIGINT NOT NULL,
+    max_connections  INT    NOT NULL,
+    max_ops_per_sec  INT    NOT NULL,
+    max_value_size   INT    NOT NULL DEFAULT 1048576, -- 1MB
+
+    -- Feature flags
+    persistence_enabled  BOOLEAN DEFAULT true,
+    metrics_retention_days INT DEFAULT 7,
+
+    -- Metadata
+    is_public       BOOLEAN DEFAULT true,
+    sort_order      INT DEFAULT 0,
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Seed default plans
+INSERT INTO plans (id, name, description, price_cents,
+    max_memory, max_keys, max_connections, max_ops_per_sec)
+VALUES
+    ('free',       'Free',       'For hobby projects',      0,
+        26214400, 10000, 5, 100),           -- 25MB
+    ('pro',        'Pro',        'For production apps',    2900,
+        1073741824, 1000000, 50, 10000),    -- 1GB
+    ('enterprise', 'Enterprise', 'For large-scale apps', 9900,
+        107374182400, 100000000, 1000, 1000000) -- 100GB
+ON CONFLICT (id) DO NOTHING;
+
+-- Usage tracking for metered billing
+CREATE TABLE IF NOT EXISTS usage_records (
+    id          BIGSERIAL PRIMARY KEY,
+    tenant_id   VARCHAR(64) NOT NULL REFERENCES tenants(id),
+    period_start TIMESTAMP NOT NULL,
+    period_end   TIMESTAMP NOT NULL,
+    total_ops   BIGINT NOT NULL DEFAULT 0,
+    peak_memory BIGINT NOT NULL DEFAULT 0,
+    peak_keys   BIGINT NOT NULL DEFAULT 0,
+    created_at  TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_usage_tenant_period
+    ON usage_records(tenant_id, period_start DESC);
+```
+
+**Plan lookup and enforcement:**
+
+```go
+// File: internal/database/db/plans.sql.go (generated by sqlc)
+
+func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
+    row := q.db.QueryRow(ctx, `
+        SELECT id, name, price_cents,
+               max_memory, max_keys, max_connections, max_ops_per_sec,
+               max_value_size, persistence_enabled, metrics_retention_days
+        FROM plans WHERE id = $1`, id)
+
+    var p Plan
+    err := row.Scan(&p.ID, &p.Name, &p.PriceCents,
+        &p.MaxMemory, &p.MaxKeys, &p.MaxConnections, &p.MaxOpsPerSec,
+        &p.MaxValueSize, &p.PersistenceEnabled, &p.MetricsRetentionDays)
+    return p, err
+}
+
+func (q *Queries) ListPublicPlans(ctx context.Context) ([]Plan, error) {
+    rows, err := q.db.Query(ctx, `
+        SELECT * FROM plans WHERE is_public = true ORDER BY sort_order`)
+    // ...
+}
+```
+
+**Plan upgrade/downgrade:**
+
+```go
+// File: internal/tenant/manager.go
+
+func (tm *TenantManager) ChangePlan(tenantID, newPlanID string) error {
+    plan, err := tm.queries.GetPlan(context.Background(), newPlanID)
+    if err != nil {
+        return fmt.Errorf("plan not found: %w", err)
+    }
+
+    tenant, err := tm.GetTenant(tenantID)
+    if err != nil {
+        return err
+    }
+
+    // Check if downgrade is possible (current usage fits new limits)
+    if tenant.Stats.CurrentMemory > plan.MaxMemory {
+        return fmt.Errorf("current memory usage (%d) exceeds new plan limit (%d)",
+            tenant.Stats.CurrentMemory, plan.MaxMemory)
+    }
+
+    // Apply new quotas
+    tenant.Quota = &Quota{
+        MaxMemory:      plan.MaxMemory,
+        MaxKeys:        plan.MaxKeys,
+        MaxConnections: plan.MaxConnections,
+        MaxOpsPerSec:   plan.MaxOpsPerSec,
+    }
+
+    return tm.registry.Save(tenant)
+}
+```
+
+**Testing strategy:**
+
+- Test plan seeding creates all default plans
+- Test plan lookup returns correct quota values
+- Test upgrade applies new limits immediately
+- Test downgrade rejects if current usage exceeds limits
+- Test usage record generation accuracy
+
+**Success criteria:**
+
+- All plans seeded correctly on first migration
+- Plan changes take effect immediately on the tenant
+- Usage records are accurate for billing
+- Schema supports future plan additions without migration
+
+**Time estimate:** 1 week
+
+---
+
+### Step 13: Stripe Billing Integration
+
+**What we'll do:**
+
+1. Set up Stripe SDK and configure products/prices
+2. Implement checkout session creation for plan upgrades
+3. Build webhook handler for payment events
+4. Track subscription status and sync with tenant plans
+5. Handle failed payments and grace periods
+6. Build usage-based billing calculation
+
+**Why this matters:**
+Billing turns your project into a business. Stripe handles PCI compliance, payment processing, and subscription management so you don't have to. Webhook-driven architecture ensures your system stays in sync with payment status even when users close their browser mid-checkout.
+
+**Detailed implementation:**
+
+**File: `internal/billing/stripe.go`**
+
+```go
+package billing
+
+import (
+    "fmt"
+    "os"
+
+    "github.com/stripe/stripe-go/v76"
+    "github.com/stripe/stripe-go/v76/checkout/session"
+    "github.com/stripe/stripe-go/v76/subscription"
+)
+
+func init() {
+    stripe.Key = os.Getenv("STRIPE_SECRET_KEY")
+}
+
+// PriceIDs map plan IDs to Stripe Price IDs
+var PriceIDs = map[string]string{
+    "pro":        "price_pro_monthly_2900",
+    "enterprise": "price_enterprise_monthly_9900",
+}
+
+func CreateCheckoutSession(tenantID, planID, successURL, cancelURL string) (string, error) {
+    priceID, ok := PriceIDs[planID]
+    if !ok {
+        return "", fmt.Errorf("unknown plan: %s", planID)
+    }
+
+    params := &stripe.CheckoutSessionParams{
+        Mode: stripe.String(string(stripe.CheckoutSessionModeSubscription)),
+        LineItems: []*stripe.CheckoutSessionLineItemParams{
+            {Price: stripe.String(priceID), Quantity: stripe.Int64(1)},
+        },
+        SuccessURL: stripe.String(successURL),
+        CancelURL:  stripe.String(cancelURL),
+        Metadata:   map[string]string{"tenant_id": tenantID, "plan_id": planID},
+    }
+
+    s, err := session.New(params)
+    if err != nil {
+        return "", err
+    }
+    return s.URL, nil
+}
+
+func CancelSubscription(subscriptionID string) error {
+    _, err := subscription.Cancel(subscriptionID, nil)
+    return err
+}
+```
+
+**File: `internal/billing/webhooks.go`**
+
+```go
+package billing
+
+import (
+    "encoding/json"
+    "io"
+    "log"
+    "net/http"
+    "os"
+
+    "github.com/stripe/stripe-go/v76/webhook"
+)
+
+var webhookSecret = os.Getenv("STRIPE_WEBHOOK_SECRET")
+
+func HandleWebhook(w http.ResponseWriter, r *http.Request) {
+    body, _ := io.ReadAll(r.Body)
+    event, err := webhook.ConstructEvent(body,
+        r.Header.Get("Stripe-Signature"), webhookSecret)
+    if err != nil {
+        http.Error(w, "invalid signature", http.StatusBadRequest)
+        return
+    }
+
+    switch event.Type {
+    case "checkout.session.completed":
+        var session stripe.CheckoutSession
+        json.Unmarshal(event.Data.Raw, &session)
+        tenantID := session.Metadata["tenant_id"]
+        planID := session.Metadata["plan_id"]
+        // Update tenant plan in database
+        log.Printf("Tenant %s upgraded to %s", tenantID, planID)
+
+    case "invoice.payment_failed":
+        // Send warning email, start grace period
+        log.Printf("Payment failed for subscription")
+
+    case "customer.subscription.deleted":
+        // Downgrade tenant to free plan
+        log.Printf("Subscription cancelled — downgrading to free")
+    }
+
+    w.WriteHeader(http.StatusOK)
+}
+```
+
+**File: `internal/billing/usage.go`**
+
+```go
+package billing
+
+import (
+    "context"
+    "time"
+
+    "github.com/jackc/pgx/v5/pgxpool"
+)
+
+type UsageCalculator struct {
+    pool *pgxpool.Pool
+}
+
+// CalculateMonthlyUsage computes billable usage for a tenant.
+func (uc *UsageCalculator) CalculateMonthlyUsage(
+    ctx context.Context, tenantID string, month time.Time,
+) (*UsageReport, error) {
+    start := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+    end := start.AddDate(0, 1, 0)
+
+    var report UsageReport
+    err := uc.pool.QueryRow(ctx, `
+        SELECT
+            MAX(total_ops) - MIN(total_ops) AS total_operations,
+            MAX(current_memory)              AS peak_memory_bytes,
+            MAX(current_keys)                AS peak_keys,
+            AVG(current_memory)              AS avg_memory_bytes
+        FROM metrics_snapshots
+        WHERE tenant_id = $1
+          AND captured_at BETWEEN $2 AND $3`,
+        tenantID, start, end,
+    ).Scan(&report.TotalOps, &report.PeakMemory,
+        &report.PeakKeys, &report.AvgMemory)
+
+    report.TenantID = tenantID
+    report.PeriodStart = start
+    report.PeriodEnd = end
+    return &report, err
+}
+
+type UsageReport struct {
+    TenantID    string
+    PeriodStart time.Time
+    PeriodEnd   time.Time
+    TotalOps    int64
+    PeakMemory  int64
+    PeakKeys    int64
+    AvgMemory   float64
+}
+```
+
+**Testing strategy:**
+
+- Use Stripe test mode for all development
+- Test webhook signature verification
+- Test checkout flow end-to-end with Stripe CLI
+- Test failed payment handling and grace periods
+- Test usage calculation accuracy against known data
+
+**Success criteria:**
+
+- Users can upgrade plans via Stripe Checkout
+- Webhooks update tenant plans automatically
+- Failed payments trigger notifications and grace periods
+- Usage reports are accurate for billing
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 14: Build Web Dashboard — Foundation
+
+**What we'll do:**
+
+1. Set up Vite + React + TypeScript project (already scaffolded in `web/`)
+2. Implement authentication pages (Login, Signup)
+3. Build the authenticated dashboard layout with sidebar navigation
+4. Create API client layer with token management
+5. Implement tenant creation and listing views
+6. Add settings page for API key management
+
+**Why this matters:**
+The web dashboard is the primary interface for non-technical users. A polished dashboard builds trust and reduces support burden. The existing homepage (`web/src/Home.tsx`) and docs page are already built—now we need the authenticated experience where users actually manage their Redis instances.
+
+**Detailed implementation:**
+
+**File: `web/src/api/client.ts`**
+
+```typescript
+const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8080";
+
+class APIClient {
+  private token: string | null = null;
+
+  setToken(token: string) {
+    this.token = token;
+    localStorage.setItem("access_token", token);
+  }
+
+  private async request<T>(
+    path: string,
+    options: RequestInit = {},
+  ): Promise<T> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+    };
+
+    const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+    if (res.status === 401) {
+      // Token expired — try refresh
+      await this.refreshToken();
+      return this.request(path, options);
+    }
+
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.message || "Request failed");
+    }
+
+    return res.json();
+  }
+
+  // Auth
+  signup(data: { name: string; email: string; password: string }) {
+    return this.request("/api/v1/auth/signup", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  login(data: { email: string; password: string }) {
+    return this.request("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  // Tenants
+  listTenants() {
+    return this.request<Tenant[]>("/api/v1/tenants");
+  }
+
+  createTenant(data: { name: string; plan: string }) {
+    return this.request<Tenant>("/api/v1/tenants", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  deleteTenant(id: string) {
+    return this.request(`/api/v1/tenants/${id}`, { method: "DELETE" });
+  }
+
+  // Metrics
+  getTenantMetrics(id: string) {
+    return this.request<MetricsSnapshot>(`/api/v1/tenants/${id}/metrics`);
+  }
+
+  // API Keys
+  createAPIKey(tenantID: string, data: { name: string }) {
+    return this.request(`/api/v1/tenants/${tenantID}/api-keys`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+}
+
+export const api = new APIClient();
+```
+
+**File: `web/src/pages/Dashboard.tsx`**
+
+```tsx
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
+
+export default function Dashboard() {
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api
+      .listTenants()
+      .then(setTenants)
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="dashboard">
+      <header className="dashboard-header">
+        <h1>Your Redis Instances</h1>
+        <button onClick={() => setShowCreate(true)}>+ New Instance</button>
+      </header>
+
+      <div className="tenant-grid">
+        {tenants.map((t) => (
+          <TenantCard key={t.id} tenant={t} />
+        ))}
+      </div>
+    </div>
+  );
+}
+```
+
+**Key components to build:**
+
+| Component           | Purpose                                          |
+| ------------------- | ------------------------------------------------ |
+| `TenantCard`        | Shows tenant name, status, memory/key usage bars |
+| `CreateTenantModal` | Plan selection + name input form                 |
+| `APIKeyManager`     | List, create, revoke API keys                    |
+| `UsageChart`        | Line chart of ops/memory over time               |
+| `PlanSelector`      | Compare plans and upgrade/downgrade              |
+
+**Testing strategy:**
+
+- Component tests with React Testing Library
+- API client tests with mocked fetch
+- E2E tests with Playwright for critical flows (signup → create tenant → view metrics)
+
+**Success criteria:**
+
+- Users can sign up, log in, and manage tenants
+- Dashboard loads in <2 seconds
+- All API errors displayed as user-friendly messages
+- Responsive layout works on mobile
+
+**Time estimate:** 2 weeks
+
+---
+
+### Step 15: Build Metrics Dashboard UI
+
+**What we'll do:**
+
+1. Create real-time metrics display with auto-refresh
+2. Build interactive charts for operations, latency, and memory
+3. Implement time range selector (1h, 6h, 24h, 7d, 30d)
+4. Add comparison view (current period vs previous)
+5. Show quota usage gauges with warning thresholds
+6. Build alerting configuration UI
+
+**Why this matters:**
+The metrics dashboard is where users spend most of their time. It shows the health and performance of their Redis instances. Good visualizations help users optimize their usage, spot issues early, and make informed decisions about plan upgrades. This is a key differentiator from competitors.
+
+**Detailed implementation:**
+
+**File: `web/src/components/dashboard/MetricsPanel.tsx`**
+
+```tsx
+import { useEffect, useState } from "react";
+import { api } from "../../api/client";
+
+interface MetricsPanelProps {
+  tenantID: string;
+  timeRange: "1h" | "6h" | "24h" | "7d" | "30d";
+}
+
+export default function MetricsPanel({
+  tenantID,
+  timeRange,
+}: MetricsPanelProps) {
+  const [metrics, setMetrics] = useState<MetricsHistory | null>(null);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      api.getTenantMetrics(tenantID).then(setMetrics);
+    }, 5000); // Refresh every 5 seconds
+
+    return () => clearInterval(interval);
+  }, [tenantID]);
+
+  return (
+    <div className="metrics-grid">
+      {/* Key Stats */}
+      <StatCard
+        label="Operations/sec"
+        value={metrics?.opsPerSec}
+        trend={metrics?.opsTrend}
+      />
+      <StatCard
+        label="P95 Latency"
+        value={`${metrics?.p95}ms`}
+        threshold={10}
+      />
+      <StatCard
+        label="Memory Used"
+        value={formatBytes(metrics?.memory)}
+        quota={metrics?.memoryQuota}
+      />
+      <StatCard
+        label="Active Keys"
+        value={metrics?.keys}
+        quota={metrics?.keysQuota}
+      />
+
+      {/* Charts */}
+      <OpsChart data={metrics?.opsHistory} timeRange={timeRange} />
+      <LatencyChart data={metrics?.latencyHistory} timeRange={timeRange} />
+      <MemoryChart data={metrics?.memoryHistory} quota={metrics?.memoryQuota} />
+
+      {/* Quota Gauges */}
+      <QuotaGauge
+        label="Memory"
+        used={metrics?.memory}
+        limit={metrics?.memoryQuota}
+        warnAt={0.8}
+      />
+      <QuotaGauge
+        label="Keys"
+        used={metrics?.keys}
+        limit={metrics?.keysQuota}
+        warnAt={0.8}
+      />
+      <QuotaGauge
+        label="Connections"
+        used={metrics?.connections}
+        limit={metrics?.connQuota}
+        warnAt={0.9}
+      />
+    </div>
+  );
+}
+```
+
+**Chart library recommendation:** Use `recharts` or `lightweight-charts` for performant rendering of time-series data with thousands of data points.
+
+**Testing strategy:**
+
+- Snapshot tests for chart components
+- Test auto-refresh behavior and cleanup
+- Test with large datasets (10K+ data points)
+- Visual regression testing for chart accuracy
+
+**Success criteria:**
+
+- Charts render smoothly with 30-day data
+- Auto-refresh doesn't cause memory leaks
+- Quota gauges clearly show warning states
+- Time range switching is instant (data cached client-side)
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 16: Build CLI Management Tool
+
+**What we'll do:**
+
+1. Build a CLI tool using `cobra` for command structure
+2. Implement tenant management commands (create, list, delete, info)
+3. Add metrics viewing commands with table formatting
+4. Build API key management commands
+5. Add configuration management (profiles, regions)
+6. Implement data import/export commands
+
+**Why this matters:**
+Power users and DevOps teams prefer CLI tools for automation and scripting. A well-built CLI enables infrastructure-as-code workflows, CI/CD integration, and headless server management. It's also faster than a web dashboard for repetitive tasks.
+
+**Detailed implementation:**
+
+**File: `cmd/cli/main.go`**
+
+```go
+package main
+
+import (
+    "fmt"
+    "os"
+
+    "github.com/spf13/cobra"
+)
+
+var rootCmd = &cobra.Command{
+    Use:   "bytejar",
+    Short: "ByteJar CLI — Manage your Redis-as-a-Service instances",
+}
+
+func init() {
+    rootCmd.AddCommand(tenantCmd)
+    rootCmd.AddCommand(metricsCmd)
+    rootCmd.AddCommand(apiKeyCmd)
+    rootCmd.AddCommand(configCmd)
+}
+
+// --- Tenant commands ---
+
+var tenantCmd = &cobra.Command{
+    Use:   "tenant",
+    Short: "Manage tenants",
+}
+
+var tenantListCmd = &cobra.Command{
+    Use:   "list",
+    Short: "List all tenants",
+    RunE: func(cmd *cobra.Command, args []string) error {
+        client := newAPIClient()
+        tenants, err := client.ListTenants()
+        if err != nil {
+            return err
+        }
+
+        table := newTable("ID", "Name", "Plan", "Status", "Memory", "Keys")
+        for _, t := range tenants {
+            table.AddRow(t.ID, t.Name, t.Plan, t.Status,
+                formatBytes(t.MemoryUsed), fmt.Sprintf("%d", t.KeyCount))
+        }
+        table.Render()
+        return nil
+    },
+}
+
+var tenantCreateCmd = &cobra.Command{
+    Use:   "create [name]",
+    Short: "Create a new tenant",
+    Args:  cobra.ExactArgs(1),
+    RunE: func(cmd *cobra.Command, args []string) error {
+        plan, _ := cmd.Flags().GetString("plan")
+        client := newAPIClient()
+        tenant, err := client.CreateTenant(args[0], plan)
+        if err != nil {
+            return err
+        }
+        fmt.Printf("✓ Tenant created: %s (plan: %s)\n", tenant.ID, tenant.Plan)
+        return nil
+    },
+}
+
+// --- Metrics commands ---
+
+var metricsCmd = &cobra.Command{
+    Use:   "metrics [tenant-id]",
+    Short: "View tenant metrics",
+    Args:  cobra.ExactArgs(1),
+    RunE: func(cmd *cobra.Command, args []string) error {
+        client := newAPIClient()
+        m, err := client.GetMetrics(args[0])
+        if err != nil {
+            return err
+        }
+
+        table := newTable("Metric", "Current", "Peak", "Quota")
+        table.AddRow("Memory", formatBytes(m.Memory),
+            formatBytes(m.PeakMemory), formatBytes(m.MemoryQuota))
+        table.AddRow("Keys", fmt.Sprintf("%d", m.Keys),
+            fmt.Sprintf("%d", m.PeakKeys), fmt.Sprintf("%d", m.KeysQuota))
+        table.AddRow("Ops/sec", fmt.Sprintf("%d", m.OpsPerSec), "-",
+            fmt.Sprintf("%d", m.OpsQuota))
+        table.AddRow("P95 Latency", fmt.Sprintf("%dμs", m.P95), "-", "-")
+        table.Render()
+        return nil
+    },
+}
+
+func main() {
+    if err := rootCmd.Execute(); err != nil {
+        os.Exit(1)
+    }
+}
+```
+
+**Example CLI session:**
+
+```bash
+$ bytejar tenant list
+┌──────────────┬──────────┬──────┬────────┬─────────┬───────┐
+│ ID           │ Name     │ Plan │ Status │ Memory  │ Keys  │
+├──────────────┼──────────┼──────┼────────┼─────────┼───────┤
+│ t_abc123     │ prod-app │ pro  │ active │ 512 MB  │ 45000 │
+│ t_xyz789     │ staging  │ free │ active │ 12 MB   │ 3200  │
+└──────────────┴──────────┴──────┴────────┴─────────┴───────┘
+
+$ bytejar metrics t_abc123
+┌─────────────┬─────────┬─────────┬──────────┐
+│ Metric      │ Current │ Peak    │ Quota    │
+├─────────────┼─────────┼─────────┼──────────┤
+│ Memory      │ 512 MB  │ 780 MB  │ 1 GB     │
+│ Keys        │ 45000   │ 62000   │ 1000000  │
+│ Ops/sec     │ 3400    │ -       │ 10000    │
+│ P95 Latency │ 850μs   │ -       │ -        │
+└─────────────┴─────────┴─────────┴──────────┘
+```
+
+**Testing strategy:**
+
+- Test each command with mocked API responses
+- Test error handling (network failures, invalid input)
+- Test table formatting with edge cases
+- Test config file loading and profiles
+
+**Success criteria:**
+
+- All CRUD operations work via CLI
+- Output is well-formatted and machine-parseable
+- Config profiles support multiple environments
+- Commands complete in <500ms
+
+**Time estimate:** 1 week
+
+---
+
+## Phase 5: Deployment & Infrastructure (Weeks 12-14)
+
+### Step 17: Docker Containerization
+
+**What we'll do:**
+
+1. Create multi-stage Dockerfiles for Go services (server, API)
+2. Create Dockerfile for the web dashboard (Vite build → Nginx)
+3. Build a Docker Compose file for local development
+4. Optimize image sizes (from ~800MB to ~20MB using scratch/distroless)
+5. Configure health checks and resource limits
+6. Set up volume mounts for persistent data
+
+**Why this matters:**
+Containers ensure your application runs identically in development, staging, and production. Docker Compose lets new developers start the entire stack with a single command. Small, optimized images reduce deployment time and attack surface.
+
+**Detailed implementation:**
+
+**File: `deployments/docker/Dockerfile.server`**
+
+```dockerfile
+# ─── Build Stage ──────────────────────────────────────────────────────────
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" \
+    -o /bytejar-server ./cmd/server
+
+# ─── Runtime Stage ────────────────────────────────────────────────────────
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /bytejar-server /bytejar-server
+COPY --from=builder /app/data /data
+
+EXPOSE 6380
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD ["/bytejar-server", "healthcheck"]
+
+ENTRYPOINT ["/bytejar-server"]
+```
+
+**File: `deployments/docker/Dockerfile.api`**
+
+```dockerfile
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" \
+    -o /bytejar-api ./cmd/api
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=builder /bytejar-api /bytejar-api
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s \
+    CMD ["/bytejar-api", "healthcheck"]
+
+ENTRYPOINT ["/bytejar-api"]
+```
+
+**File: `deployments/docker/Dockerfile.web`**
+
+```dockerfile
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ .
+RUN npm run build
+
+FROM nginx:alpine
+COPY --from=builder /app/dist /usr/share/nginx/html
+COPY deployments/docker/nginx.conf /etc/nginx/conf.d/default.conf
+
+EXPOSE 80
+```
+
+**File: `deployments/docker-compose.yml`**
+
+```yaml
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bytejar
+      POSTGRES_USER: bytejar
+      POSTGRES_PASSWORD: bytejar_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U bytejar
+      interval: 5s
+
+  server:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.server
+    ports:
+      - "6380:6380"
+    environment:
+      DATABASE_URL: postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
+      SNAPSHOT_DIR: /data
+    volumes:
+      - snapshots:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.api
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
+      JWT_SECRET: dev-secret-change-in-production
+      STRIPE_SECRET_KEY: sk_test_...
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.web
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.api
+    command: ["/bytejar-api", "migrate"]
+    environment:
+      DATABASE_URL: postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  snapshots:
+```
+
+**Testing strategy:**
+
+- `docker compose up` starts all services successfully
+- Health checks pass within 30 seconds
+- Data persists across container restarts (volumes)
+- Image sizes are under 30MB for Go services
+
+**Success criteria:**
+
+- New developer can run `docker compose up` and have everything working
+- Go images are <30MB, web image is <50MB
+- All services healthy within 60 seconds of startup
+- Data survives `docker compose down && docker compose up`
+
+**Time estimate:** 1 week
+
+---
+
+### Step 18: CI/CD Pipeline
+
+**What we'll do:**
+
+1. Set up GitHub Actions for testing on every push
+2. Add linting with `golangci-lint` and `eslint`
+3. Build and push Docker images to container registry
+4. Implement staging deployment on PR merge
+5. Add production deployment with manual approval
+6. Configure secret management for credentials
+
+**Why this matters:**
+CI/CD automates the tedious parts of software delivery—running tests, checking code quality, building artifacts, and deploying. Without CI/CD, deployments are manual, error-prone, and terrifying. With it, you can deploy multiple times a day with confidence.
+
+**Detailed implementation:**
+
+**File: `.github/workflows/ci.yml`**
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-go:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bytejar_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Lint
+        uses: golangci/golangci-lint-action@v4
+
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./...
+        env:
+          DATABASE_URL: postgres://test:test@localhost:5432/bytejar_test?sslmode=disable
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+
+  test-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: cd web && npm ci
+      - run: cd web && npm run lint
+      - run: cd web && npm run build
+
+  build-images:
+    needs: [test-go, test-web]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push server
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deployments/docker/Dockerfile.server
+          push: true
+          tags: ghcr.io/${{ github.repository }}/server:${{ github.sha }}
+
+      - name: Build and push API
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deployments/docker/Dockerfile.api
+          push: true
+          tags: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
+```
+
+**Testing strategy:**
+
+- CI runs on every push and PR
+- Tests run with race detector enabled
+- Linting catches style and bug issues
+- Build verification ensures Docker images compile
+
+**Success criteria:**
+
+- All tests pass in CI before merge is allowed
+- Docker images built and pushed on main branch
+- CI completes in <5 minutes
+- Failed CI blocks PR merging
+
+**Time estimate:** 1 week
+
+---
+
+### Step 19: Kubernetes Deployment
+
+**What we'll do:**
+
+1. Create Kubernetes manifests for all services
+2. Configure ConfigMaps and Secrets for environment configuration
+3. Set up Horizontal Pod Autoscaler (HPA) for the API server
+4. Implement PersistentVolumeClaims for snapshot data
+5. Configure Ingress rules with TLS termination
+6. Add readiness/liveness probes
+
+**Why this matters:**
+Kubernetes provides automatic scaling, self-healing, rolling updates, and service discovery. It's the industry standard for running production services. Proper K8s configuration means your service can scale from 10 to 10,000 tenants without manual intervention.
+
+**Detailed implementation:**
+
+**File: `deployments/kubernetes/deployment.yaml`**
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bytejar-server
+  labels:
+    app: bytejar
+    component: server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: bytejar
+      component: server
+  template:
+    metadata:
+      labels:
+        app: bytejar
+        component: server
+    spec:
+      containers:
+        - name: server
+          image: ghcr.io/bytejar/server:latest
+          ports:
+            - containerPort: 6380
+              name: resp
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bytejar-secrets
+                  key: database-url
+            - name: SNAPSHOT_DIR
+              value: /data
+          volumeMounts:
+            - name: snapshot-data
+              mountPath: /data
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+          livenessProbe:
+            tcpSocket:
+              port: 6380
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            tcpSocket:
+              port: 6380
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: snapshot-data
+          persistentVolumeClaim:
+            claimName: bytejar-snapshots
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bytejar-api
+  labels:
+    app: bytejar
+    component: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: bytejar
+      component: api
+  template:
+    metadata:
+      labels:
+        app: bytejar
+        component: api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/bytejar/api:latest
+          ports:
+            - containerPort: 8080
+              name: http
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bytejar-secrets
+                  key: database-url
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: bytejar-secrets
+                  key: jwt-secret
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 3
+```
+
+**File: `deployments/kubernetes/service.yaml`**
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: bytejar-server
+spec:
+  selector:
+    app: bytejar
+    component: server
+  ports:
+    - port: 6380
+      targetPort: 6380
+      name: resp
+  type: ClusterIP
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bytejar-api
+spec:
+  selector:
+    app: bytejar
+    component: api
+  ports:
+    - port: 8080
+      targetPort: 8080
+      name: http
+  type: ClusterIP
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bytejar-api-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bytejar-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bytejar-ingress
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  tls:
+    - hosts:
+        - api.bytejar.io
+      secretName: bytejar-tls
+  rules:
+    - host: api.bytejar.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bytejar-api
+                port:
+                  number: 8080
+```
+
+**Testing strategy:**
+
+- Deploy to a staging cluster and run smoke tests
+- Test rolling updates (zero downtime)
+- Test HPA scaling under load (verify pods scale up/down)
+- Test pod crash recovery (kill a pod, verify replacement)
+
+**Success criteria:**
+
+- Zero-downtime deployments via rolling updates
+- HPA scales from 2→10 pods under load
+- Crashed pods restart automatically within 30 seconds
+- TLS works end-to-end
+
+**Time estimate:** 1 week
+
+---
+
+## Phase 6: Hardening & Production Readiness (Weeks 15-18)
+
+### Step 20: Build Go Client Library
+
+**What we'll do:**
+
+1. Create a Go client package for connecting to ByteJar
+2. Implement connection pooling and retry logic
+3. Support all Redis-compatible commands (GET, SET, DEL, etc.)
+4. Add context support for deadlines and cancellation
+5. Implement pipeline and batch operations
+6. Publish as an importable Go module
+
+**Why this matters:**
+A first-party client library gives your users the best possible developer experience. It handles connection management, retries, and protocol details so users can focus on their application logic. A great client library is often the difference between adoption and rejection of a service.
+
+**Detailed implementation:**
+
+**File: `pkg/client/client.go`**
+
+```go
+package client
+
+import (
+    "bufio"
+    "context"
+    "fmt"
+    "net"
+    "sync"
+    "time"
+)
+
+type Client struct {
+    addr     string
+    apiKey   string
+    conn     net.Conn
+    reader   *bufio.Reader
+    writer   *bufio.Writer
+    mu       sync.Mutex
+    timeout  time.Duration
+}
+
+type Options struct {
+    Addr         string        // host:port
+    APIKey       string        // tenant API key
+    DialTimeout  time.Duration // connection timeout
+    ReadTimeout  time.Duration // per-command read timeout
+    WriteTimeout time.Duration
+    PoolSize     int           // max connections
+    RetryCount   int
+}
+
+func New(opts Options) (*Client, error) {
+    if opts.DialTimeout == 0 {
+        opts.DialTimeout = 5 * time.Second
+    }
+
+    conn, err := net.DialTimeout("tcp", opts.Addr, opts.DialTimeout)
+    if err != nil {
+        return nil, fmt.Errorf("bytejar: dial %s: %w", opts.Addr, err)
+    }
+
+    c := &Client{
+        addr:    opts.Addr,
+        apiKey:  opts.APIKey,
+        conn:    conn,
+        reader:  bufio.NewReader(conn),
+        writer:  bufio.NewWriter(conn),
+        timeout: opts.ReadTimeout,
+    }
+
+    // Authenticate
+    if err := c.auth(); err != nil {
+        conn.Close()
+        return nil, err
+    }
+
+    return c, nil
+}
+
+func (c *Client) auth() error {
+    return c.sendCommand("AUTH", c.apiKey)
+}
+
+// Get retrieves the value for a key.
+func (c *Client) Get(ctx context.Context, key string) (string, error) {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+
+    if err := c.sendCommand("GET", key); err != nil {
+        return "", err
+    }
+    return c.readBulkString()
+}
+
+// Set stores a key-value pair with optional TTL.
+func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) error {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+
+    if ttl > 0 {
+        return c.sendCommand("SET", key, value, "EX",
+            fmt.Sprintf("%d", int(ttl.Seconds())))
+    }
+    return c.sendCommand("SET", key, value)
+}
+
+// Del removes one or more keys.
+func (c *Client) Del(ctx context.Context, keys ...string) (int64, error) {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+
+    args := append([]string{"DEL"}, keys...)
+    if err := c.sendCommand(args...); err != nil {
+        return 0, err
+    }
+    return c.readInteger()
+}
+
+// Close terminates the connection.
+func (c *Client) Close() error {
+    return c.conn.Close()
+}
+
+func (c *Client) sendCommand(args ...string) error {
+    // Write RESP array
+    fmt.Fprintf(c.writer, "*%d\r\n", len(args))
+    for _, arg := range args {
+        fmt.Fprintf(c.writer, "$%d\r\n%s\r\n", len(arg), arg)
+    }
+    return c.writer.Flush()
+}
+```
+
+**Usage example:**
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "time"
+
+    "ByteJar/pkg/client"
+)
+
+func main() {
+    c, err := client.New(client.Options{
+        Addr:   "localhost:6380",
+        APIKey: "rsk_live_abc123...",
+    })
+    if err != nil {
+        panic(err)
+    }
+    defer c.Close()
+
+    ctx := context.Background()
+
+    // Set a key with 1-hour TTL
+    c.Set(ctx, "user:1001:name", "Alice", 1*time.Hour)
+
+    // Get the key
+    val, _ := c.Get(ctx, "user:1001:name")
+    fmt.Println(val) // "Alice"
+}
+```
+
+**Testing strategy:**
+
+- Integration tests against a running ByteJar server
+- Test connection failure and retry behavior
+- Test all supported commands
+- Benchmark throughput (target: >50K ops/sec per connection)
+
+**Success criteria:**
+
+- Client auto-reconnects on connection drops
+- All Redis commands work correctly through the client
+- <1ms overhead per operation vs raw TCP
+- Clean, idiomatic Go API
+
+**Time estimate:** 1 week
+
+---
+
+### Step 21: Integration & End-to-End Testing
+
+**What we'll do:**
+
+1. Build integration test suite that tests components together
+2. Create E2E tests that cover full user workflows
+3. Implement test fixtures and data seeding
+4. Add load testing with `k6` or `vegeta`
+5. Build chaos testing scenarios (kill processes, network partitions)
+6. Set up test coverage reporting
+
+**Why this matters:**
+Unit tests verify individual functions; integration tests verify that components work together correctly. E2E tests verify the entire user experience from signup to data operations. Without these, you'll ship bugs that only appear when components interact—the most dangerous kind of bug.
+
+**Detailed implementation:**
+
+**File: `tests/integration/tenant_lifecycle_test.go`**
+
+```go
+package integration
+
+import (
+    "context"
+    "testing"
+    "time"
+
+    "ByteJar/internal/store"
+    "ByteJar/internal/tenant"
+)
+
+func TestTenantLifecycle(t *testing.T) {
+    ctx := context.Background()
+    manager := setupTestManager(t)
+
+    // Create tenant
+    ten, err := manager.CreateTenant(ctx, "test-user", "test-tenant",
+        &tenant.Quota{
+            MaxMemory: 10 * 1024 * 1024,  // 10MB
+            MaxKeys:   1000,
+            MaxOpsPerSec: 100,
+        })
+    if err != nil {
+        t.Fatalf("CreateTenant: %v", err)
+    }
+
+    // Verify tenant is active
+    if ten.Status != tenant.StatusActive {
+        t.Errorf("expected active, got %s", ten.Status)
+    }
+
+    // Perform operations
+    ten.Store.ExecuteSet("key1", "value1", 0)
+    val, err := ten.Store.ExecuteGet("key1")
+    if err != nil || val != "value1" {
+        t.Errorf("Get key1: got %q, err %v", val, err)
+    }
+
+    // Suspend tenant
+    manager.SuspendTenant(ten.ID, "test suspension")
+    ten2, _ := manager.GetTenant(ten.ID)
+    if ten2.Status != tenant.StatusSuspended {
+        t.Errorf("expected suspended, got %s", ten2.Status)
+    }
+
+    // Delete tenant
+    manager.DeleteTenant(ten.ID)
+    _, err = manager.GetTenant(ten.ID)
+    if err == nil {
+        t.Error("expected error after deletion")
+    }
+}
+
+func TestQuotaEnforcement(t *testing.T) {
+    manager := setupTestManager(t)
+
+    ten, _ := manager.CreateTenant(context.Background(), "user1", "small",
+        &tenant.Quota{MaxMemory: 100, MaxKeys: 5})
+
+    // Fill up to quota
+    for i := 0; i < 5; i++ {
+        ten.Store.ExecuteSet(fmt.Sprintf("k%d", i), "v", 0)
+    }
+
+    // This should fail — key quota exceeded
+    err := ten.Store.ExecuteSet("k5", "v", 0)
+    if err == nil {
+        t.Error("expected quota error")
+    }
+}
+```
+
+**Load testing with k6:**
+
+```javascript
+// File: tests/load/baseline.js
+
+import redis from "k6/experimental/redis";
+import { check } from "k6";
+
+export const options = {
+  stages: [
+    { duration: "30s", target: 50 }, // ramp up
+    { duration: "2m", target: 100 }, // sustained load
+    { duration: "30s", target: 0 }, // ramp down
+  ],
+  thresholds: {
+    redis_command_duration: ["p(95)<10"], // 95th percentile < 10ms
+    redis_command_errors: ["rate<0.01"], // error rate < 1%
+  },
+};
+
+const client = new redis.Client("redis://localhost:6380");
+
+export default function () {
+  const key = `user:${__VU}:${__ITER}`;
+  client.set(key, "benchmark-value", 60);
+
+  const val = client.get(key);
+  check(val, { "get returns value": (v) => v === "benchmark-value" });
+
+  client.del(key);
+}
+```
+
+**Testing strategy:**
+
+- Integration tests run in CI with real PostgreSQL
+- E2E tests run against Docker Compose stack
+- Load tests run weekly against staging
+- Chaos tests run monthly
+
+**Success criteria:**
+
+- 95% code coverage on critical paths
+- Load test sustains 10K ops/sec with P95 <10ms
+- No data corruption under concurrent access
+- Chaos tests recover within 60 seconds
+
+**Time estimate:** 2 weeks
+
+---
+
+### Step 22: Security Hardening
+
+**What we'll do:**
+
+1. Implement TLS encryption for all connections (RESP and HTTP)
+2. Add input validation and sanitization on all endpoints
+3. Implement SQL injection prevention (parameterized queries)
+4. Add audit logging for all tenant operations
+5. Configure security headers (HSTS, CSP, X-Frame-Options)
+6. Implement IP whitelisting per tenant (optional)
+7. Add brute-force protection on login
+
+**Why this matters:**
+Security breaches destroy businesses. Multi-tenant systems are especially attractive targets because one breach can expose many customers' data. Every layer of defense reduces risk—encryption prevents eavesdropping, input validation prevents injection, audit logs enable forensics.
+
+**Detailed implementation:**
+
+**TLS configuration:**
+
+```go
+// File: cmd/server/main.go
+
+func startTLSServer(addr string) error {
+    cert, err := tls.LoadX509KeyPair("certs/server.crt", "certs/server.key")
+    if err != nil {
+        return err
+    }
+
+    config := &tls.Config{
+        Certificates: []tls.Certificate{cert},
+        MinVersion:   tls.VersionTLS12,
+        CipherSuites: []uint16{
+            tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        },
+    }
+
+    listener, err := tls.Listen("tcp", addr, config)
+    // ... accept connections
+}
+```
+
+**Audit logging:**
+
+```go
+// File: internal/audit/logger.go
+
+type AuditEvent struct {
+    Timestamp  time.Time `json:"timestamp"`
+    TenantID   string    `json:"tenant_id"`
+    UserID     string    `json:"user_id"`
+    Action     string    `json:"action"`
+    Resource   string    `json:"resource"`
+    IPAddress  string    `json:"ip_address"`
+    Success    bool      `json:"success"`
+    Details    string    `json:"details,omitempty"`
+}
+
+func LogAuditEvent(event AuditEvent) {
+    event.Timestamp = time.Now()
+    data, _ := json.Marshal(event)
+    auditLogger.Println(string(data))
+
+    // Also persist to database for querying
+    db.Exec(`INSERT INTO audit_log
+        (tenant_id, user_id, action, resource, ip_address, success, details)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        event.TenantID, event.UserID, event.Action,
+        event.Resource, event.IPAddress, event.Success, event.Details)
+}
+```
+
+**Security headers middleware:**
+
+```go
+func SecurityHeaders(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        w.Header().Set("X-Content-Type-Options", "nosniff")
+        w.Header().Set("X-Frame-Options", "DENY")
+        w.Header().Set("X-XSS-Protection", "1; mode=block")
+        w.Header().Set("Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains")
+        w.Header().Set("Content-Security-Policy",
+            "default-src 'self'; script-src 'self'")
+        w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+        next.ServeHTTP(w, r)
+    })
+}
+```
+
+**Login brute-force protection:**
+
+```go
+type LoginAttemptTracker struct {
+    attempts map[string]*attempts  // email -> attempts
+    mu       sync.Mutex
+}
+
+type attempts struct {
+    count    int
+    lastFail time.Time
+    lockedUntil time.Time
+}
+
+func (lat *LoginAttemptTracker) RecordFailure(email string) {
+    lat.mu.Lock()
+    defer lat.mu.Unlock()
+
+    a := lat.attempts[email]
+    if a == nil {
+        a = &attempts{}
+        lat.attempts[email] = a
+    }
+
+    a.count++
+    a.lastFail = time.Now()
+
+    // Lock after 5 failures for 15 minutes
+    if a.count >= 5 {
+        a.lockedUntil = time.Now().Add(15 * time.Minute)
+    }
+}
+
+func (lat *LoginAttemptTracker) IsLocked(email string) bool {
+    lat.mu.Lock()
+    defer lat.mu.Unlock()
+
+    a := lat.attempts[email]
+    if a == nil { return false }
+    return time.Now().Before(a.lockedUntil)
+}
+```
+
+**Testing strategy:**
+
+- Penetration test with OWASP ZAP
+- Test TLS certificate validation
+- Test SQL injection attempts are blocked
+- Test brute-force lockout triggers correctly
+- Audit log completeness verification
+
+**Success criteria:**
+
+- All connections encrypted with TLS 1.2+
+- No SQL injection vulnerabilities
+- Audit trail complete for compliance
+- Brute-force protection locks after 5 failed attempts
+- Security headers present on all HTTP responses
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 23: Performance Optimization
+
+**What we'll do:**
+
+1. Profile CPU and memory usage under load
+2. Optimize hot paths (Get/Set operations) with benchmarks
+3. Implement connection pooling for PostgreSQL queries
+4. Add caching layer for frequently accessed metadata
+5. Optimize snapshot serialization speed
+6. Reduce memory allocations with object pooling
+
+**Why this matters:**
+Performance is a feature. Users choose your service based on latency guarantees. Every microsecond saved on the hot path multiplies across millions of operations. Profiling identifies bottlenecks you'd never find by reading code alone.
+
+**Detailed implementation:**
+
+**Benchmark suite:**
+
+```go
+// File: internal/store/store_bench_test.go
+
+func BenchmarkSetString(b *testing.B) {
+    s := NewStore()
+    b.ResetTimer()
+
+    for i := 0; i < b.N; i++ {
+        key := fmt.Sprintf("key:%d", i)
+        s.ExecuteSet(key, "value", 0)
+    }
+}
+
+func BenchmarkGetString(b *testing.B) {
+    s := NewStore()
+    for i := 0; i < 10000; i++ {
+        s.ExecuteSet(fmt.Sprintf("key:%d", i), "value", 0)
+    }
+    b.ResetTimer()
+
+    for i := 0; i < b.N; i++ {
+        key := fmt.Sprintf("key:%d", i%10000)
+        s.ExecuteGet(key)
+    }
+}
+
+func BenchmarkConcurrentAccess(b *testing.B) {
+    s := NewStore()
+    b.RunParallel(func(pb *testing.PB) {
+        i := 0
+        for pb.Next() {
+            key := fmt.Sprintf("key:%d", i)
+            if i%2 == 0 {
+                s.ExecuteSet(key, "value", 0)
+            } else {
+                s.ExecuteGet(key)
+            }
+            i++
+        }
+    })
+}
+```
+
+**Object pooling for RESP protocol:**
+
+```go
+// File: internal/protocol/pool.go
+
+var bufPool = sync.Pool{
+    New: func() interface{} {
+        return make([]byte, 0, 4096)
+    },
+}
+
+var commandPool = sync.Pool{
+    New: func() interface{} {
+        return &Command{Args: make([]string, 0, 8)}
+    },
+}
+
+func (p *Parser) Parse() (*Command, error) {
+    cmd := commandPool.Get().(*Command)
+    cmd.Args = cmd.Args[:0] // reset without allocating
+
+    // ... parse command ...
+
+    return cmd, nil
+}
+
+func ReleaseCommand(cmd *Command) {
+    commandPool.Put(cmd)
+}
+```
+
+**CPU profiling setup:**
+
+```go
+// File: cmd/server/profiling.go
+
+import _ "net/http/pprof"
+
+func startProfiling() {
+    go func() {
+        log.Println("pprof available at http://localhost:6060/debug/pprof/")
+        http.ListenAndServe(":6060", nil)
+    }()
+}
+
+// Then profile with:
+// go tool pprof http://localhost:6060/debug/pprof/profile?seconds=30
+// go tool pprof http://localhost:6060/debug/pprof/heap
+```
+
+**Performance targets:**
+
+| Operation                 | Target Latency | Current | Optimized |
+| ------------------------- | -------------- | ------- | --------- |
+| GET (string)              | <100μs         | ~150μs  | ~60μs     |
+| SET (string)              | <200μs         | ~250μs  | ~90μs     |
+| DEL                       | <100μs         | ~120μs  | ~50μs     |
+| Connection auth           | <1ms           | ~2ms    | ~500μs    |
+| Snapshot save (100K keys) | <3s            | ~5s     | ~2s       |
+
+**Testing strategy:**
+
+- Benchmark before and after every optimization
+- Profile with pprof under realistic load
+- Memory allocation profiling to find heap pressure
+- Compare performance across Go versions
+
+**Success criteria:**
+
+- P99 latency <1ms for GET/SET operations
+- Zero-allocation hot paths where possible
+- Memory usage stable under sustained load (no leaks)
+- 100K ops/sec on a single core
+
+**Time estimate:** 1.5 weeks
+
+---
+
+### Step 24: Structured Logging & Error Tracking
+
+**What we'll do:**
+
+1. Replace `log.Printf` with structured logging (`slog` or `zerolog`)
+2. Add log levels (DEBUG, INFO, WARN, ERROR)
+3. Implement correlation IDs across request lifecycle
+4. Set up centralized log aggregation (ELK or Loki)
+5. Add error tracking with Sentry integration
+6. Build alert rules for critical errors
+
+**Why this matters:**
+When something breaks in production at 3 AM, logs are your lifeline. Structured logs are machine-parseable, searchable, and filterable. Error tracking automatically groups and deduplicates issues. Without these, debugging production issues is like searching for a needle in a haystack—blindfolded.
+
+**Detailed implementation:**
+
+**File: `internal/logging/logger.go`**
+
+```go
+package logging
+
+import (
+    "log/slog"
+    "os"
+)
+
+func NewLogger(level string) *slog.Logger {
+    var logLevel slog.Level
+    switch level {
+    case "debug":
+        logLevel = slog.LevelDebug
+    case "warn":
+        logLevel = slog.LevelWarn
+    case "error":
+        logLevel = slog.LevelError
+    default:
+        logLevel = slog.LevelInfo
+    }
+
+    opts := &slog.HandlerOptions{Level: logLevel}
+
+    var handler slog.Handler
+    if os.Getenv("LOG_FORMAT") == "json" {
+        handler = slog.NewJSONHandler(os.Stdout, opts)
+    } else {
+        handler = slog.NewTextHandler(os.Stdout, opts)
+    }
+
+    return slog.New(handler)
+}
+
+// Usage:
+// logger.Info("tenant created",
+//     "tenant_id", tenant.ID,
+//     "plan", tenant.Plan,
+//     "user_id", userID,
+// )
+//
+// logger.Error("quota exceeded",
+//     "tenant_id", tenant.ID,
+//     "quota_type", "memory",
+//     "current", usage.Memory,
+//     "limit", quota.MaxMemory,
+// )
+```
+
+**Correlation ID propagation:**
+
+```go
+// Inject into every request via middleware
+func CorrelationID(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        id := r.Header.Get("X-Correlation-ID")
+        if id == "" {
+            id = uuid.New().String()
+        }
+
+        ctx := context.WithValue(r.Context(), "correlation_id", id)
+        w.Header().Set("X-Correlation-ID", id)
+
+        // Log start and end of request with correlation ID
+        logger := slog.With("correlation_id", id)
+        logger.Info("request started",
+            "method", r.Method,
+            "path", r.URL.Path,
+        )
+
+        next.ServeHTTP(w, r.WithContext(ctx))
+    })
+}
+```
+
+**Sentry error tracking:**
+
+```go
+import "github.com/getsentry/sentry-go"
+
+func init() {
+    sentry.Init(sentry.ClientOptions{
+        Dsn:              os.Getenv("SENTRY_DSN"),
+        Environment:      os.Getenv("APP_ENV"),
+        TracesSampleRate: 0.1,
+    })
+}
+
+// Use in error handlers:
+func handleError(err error, ctx context.Context) {
+    sentry.WithScope(func(scope *sentry.Scope) {
+        scope.SetTag("tenant_id", tenantIDFromCtx(ctx))
+        scope.SetTag("correlation_id", corrIDFromCtx(ctx))
+        sentry.CaptureException(err)
+    })
+}
+```
+
+**Log output example (JSON mode):**
+
+```json
+{
+  "time": "2024-03-15T10:30:45.123Z",
+  "level": "INFO",
+  "msg": "operation completed",
+  "correlation_id": "abc-123-def",
+  "tenant_id": "t_abc123",
+  "operation": "SET",
+  "key": "user:1001",
+  "duration_us": 85,
+  "memory_delta": 128
+}
+```
+
+**Testing strategy:**
+
+- Verify structured log output format
+- Test log level filtering
+- Test correlation ID propagation across components
+- Test Sentry integration captures errors correctly
+
+**Success criteria:**
+
+- All logs are structured JSON in production
+- Every request has a correlation ID traceable across services
+- Critical errors automatically create Sentry issues
+- Log volume manageable (<10GB/day at baseline)
+
+**Time estimate:** 1 week
