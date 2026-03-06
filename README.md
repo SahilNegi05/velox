@@ -1430,6 +1430,9 @@ var PricingPlans = map[string]*Quota{
 ```go
 type MetricsCollector struct {
     tenantMetrics sync.Map  // tenantID -> *TenantMetrics
+    // TODO: add a `business *BusinessMetrics` field here so business metrics
+    //       (QuotaUpgrades, ChurnedTenants, etc.) are accessible from RecordQuotaUpgrade
+    //       and other business-event helpers on MetricsCollector.
 }
 
 type TenantMetrics struct {
@@ -1439,6 +1442,7 @@ type TenantMetrics struct {
     SetOps        atomic.Int64
     DelOps        atomic.Int64
     ErrorOps      atomic.Int64
+    // TODO: add HitOps / MissOps counters to track cache hit/miss ratio separately
 
     // Latency tracking (histogram buckets)
     LatencyBuckets *LatencyHistogram
@@ -1457,6 +1461,8 @@ type TenantMetrics struct {
     LastMinute     *TimeWindow
     LastHour       *TimeWindow
     LastDay        *TimeWindow
+    // TODO: add a LastFiveMin *TimeWindow for a 5-minute resolution window
+    //       (mentioned in the "What we'll do" list above but missing here)
 
     // Business metrics
     QuotaViolations atomic.Int64
@@ -1471,6 +1477,9 @@ func (mc *MetricsCollector) RecordOperation(
     err error,
 ) {
     m := mc.getTenantMetrics(tenantID)
+    // TODO: implement getTenantMetrics — it must use sync.Map.LoadOrStore to
+    //       atomically initialise a new *TenantMetrics (with pre-allocated
+    //       LatencyHistogram and all three TimeWindows) on first access.
 
     // Increment counters
     m.TotalOps.Add(1)
@@ -1482,6 +1491,8 @@ func (mc *MetricsCollector) RecordOperation(
         m.SetOps.Add(1)
     case OpDel:
         m.DelOps.Add(1)
+    // TODO: handle additional operation types (e.g. OpExpire, OpFlush)
+    //       so they don't fall through silently and are reflected in TotalOps
     }
 
     if err != nil {
@@ -1495,6 +1506,7 @@ func (mc *MetricsCollector) RecordOperation(
     m.LastMinute.Record(op, duration)
     m.LastHour.Record(op, duration)
     m.LastDay.Record(op, duration)
+    // TODO: also record into m.LastFiveMin once that field is added above
 }
 ```
 
@@ -1539,6 +1551,9 @@ func (h *LatencyHistogram) Observe(duration time.Duration) {
 func (h *LatencyHistogram) Percentile(p float64) time.Duration {
     // Calculate Pth percentile from histogram
     total := h.count.Load()
+    // TODO: guard against division-by-zero / zero-count case — when total == 0
+    //       return 0 immediately instead of running the loop with target = 0,
+    //       which would incorrectly return the first bucket bound.
     target := int64(float64(total) * p)
 
     cumulative := int64(0)
@@ -1550,6 +1565,9 @@ func (h *LatencyHistogram) Percentile(p float64) time.Duration {
     }
 
     return latencyBucketBounds[len(latencyBucketBounds)-1]
+    // TODO: consider returning h.sum / h.count (actual average) as a fallback
+    //       when all observations exceeded the largest bucket bound, instead of
+    //       always clamping to the last bound (1s).
 }
 ```
 
@@ -1572,9 +1590,13 @@ type Bucket struct {
 
 func NewTimeWindow(window time.Duration, resolution time.Duration) *TimeWindow {
     numBuckets := int(window / resolution)
+    // TODO: validate that resolution > 0 and window >= resolution to prevent
+    //       a zero-bucket slice or a divide-by-zero panic.
     return &TimeWindow{
         window: window,
         buckets: make([]Bucket, numBuckets),
+        // TODO: set current = 0 explicitly and initialise buckets[0].timestamp
+        //       to time.Now() so the first rotation check is correct.
     }
 }
 
@@ -1593,10 +1615,16 @@ func (tw *TimeWindow) Record(op OperationType, duration time.Duration) {
         bucket.ops = 0
         bucket.errors = 0
         bucket.latencySum = 0
+        // TODO: multiple buckets may have expired if the server was idle for a
+        //       long time. Rotate and zero-out ALL stale buckets, not just one,
+        //       to avoid serving stale data from old windows.
     }
 
     bucket.ops++
     bucket.latencySum += duration.Microseconds()
+    // TODO: increment bucket.errors when the operation carried an error;
+    //       currently errors are never written into the time window, making
+    //       WindowStats.ErrorRate always 0.
 }
 
 func (tw *TimeWindow) Stats() WindowStats {
@@ -1649,12 +1677,20 @@ func (s *Store) Get(key string) (string, error) {
         duration,
         err,
     )
+    // TODO: update CurrentMemory and CurrentKeys on every Set/Del so the
+    //       gauge stays accurate — right now only ops/latency are tracked here
+    //       but the storage-gauge fields on TenantMetrics are never updated.
 
     if !exists {
         return "", err
     }
 
+    // TODO: check whether value has expired (TTL) before returning it;
+    //       expired keys should count as a miss and trigger lazy deletion.
     return value.Data.(string), nil
+    // TODO: replace the unsafe type assertion value.Data.(string) with a
+    //       proper type switch or a dedicated Value.String() getter to
+    //       avoid panics when a non-string value type is stored.
 }
 ```
 
@@ -1669,6 +1705,10 @@ type PrometheusExporter struct {
 
 func (pe *PrometheusExporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+    // TODO: add a # HELP and # TYPE comment line before each metric family
+    //       so Prometheus can distinguish counters from gauges and histograms.
+    //       Without these, the Prometheus parser will log warnings and some
+    //       clients will reject the output.
 
     pe.collector.tenantMetrics.Range(func(key, value interface{}) bool {
         tenantID := key.(string)
@@ -1681,12 +1721,17 @@ func (pe *PrometheusExporter) ServeHTTP(w http.ResponseWriter, r *http.Request) 
             tenantID, metrics.SetOps.Load())
         fmt.Fprintf(w, "redis_operations_total{tenant=\"%s\",operation=\"del\"} %d\n",
             tenantID, metrics.DelOps.Load())
+        // TODO: also export error_ops and the cache hit/miss counters once
+        //       those fields are added to TenantMetrics.
 
         // Latency histogram
         for i, bound := range latencyBucketBounds {
             fmt.Fprintf(w, "redis_latency_bucket{tenant=\"%s\",le=\"%d\"} %d\n",
                 tenantID, bound.Milliseconds(), metrics.LatencyBuckets.buckets[i].Load())
         }
+        // TODO: emit the required _sum and _count lines so this is a valid
+        //       Prometheus histogram — without them Prometheus cannot compute
+        //       quantiles from the bucket data.
 
         // Memory usage
         fmt.Fprintf(w, "redis_memory_bytes{tenant=\"%s\"} %d\n",
@@ -1698,6 +1743,8 @@ func (pe *PrometheusExporter) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
         return true
     })
+    // TODO: add a scrape-duration metric at the end so Prometheus can detect
+    //       slow or hanging /metrics responses.
 }
 ```
 
@@ -1716,13 +1763,22 @@ type BusinessMetrics struct {
 
 func (mc *MetricsCollector) RecordQuotaUpgrade(tenantID, oldPlan, newPlan string) {
     mc.business.QuotaUpgrades.Add(1)
+    // TODO: mc.business is not declared on MetricsCollector — wire BusinessMetrics
+    //       into MetricsCollector (either embed it or add a field) before calling
+    //       mc.business.QuotaUpgrades.Add(1).
 
     // Log to analytics
+    // TODO: mc.analytics is also undeclared — define an Analytics interface
+    //       (with a Track method) on MetricsCollector and inject it at construction
+    //       time so this call compiles and is testable.
     mc.analytics.Track(tenantID, "quota_upgrade", map[string]interface{}{
         "old_plan": oldPlan,
         "new_plan": newPlan,
         "timestamp": time.Now(),
     })
+    // TODO: also add symmetric helpers: RecordQuotaDowngrade, RecordNewTenant,
+    //       RecordChurnedTenant, RecordAPIKeyRotation, RecordSnapshotRestore
+    //       to keep the BusinessMetrics counters useful.
 }
 ```
 
@@ -1882,6 +1938,9 @@ func (ms *MetricsStorage) FlushLoop(ctx context.Context, collector *MetricsColle
 }
 
 func (ms *MetricsStorage) flush(ctx context.Context, collector *MetricsCollector) {
+    // TODO: collect all rows first and perform a single batch INSERT (e.g. via
+    //       pgx CopyFrom or a multi-row VALUES clause) instead of one Exec per
+    //       tenant — N individual round-trips will not scale to 10K+ tenants.
     collector.tenantMetrics.Range(func(key, value interface{}) bool {
         tenantID := key.(string)
         m := value.(*TenantMetrics)
@@ -1896,14 +1955,19 @@ func (ms *MetricsStorage) flush(ctx context.Context, collector *MetricsCollector
             tenantID,
             m.TotalOps.Load(), m.GetOps.Load(), m.SetOps.Load(),
             m.DelOps.Load(), m.ErrorOps.Load(),
-            m.CurrentMemory.Load(), m.CurrentKeys.Load(), 0,
+            m.CurrentMemory.Load(), m.CurrentKeys.Load(), 0, // TODO: replace hardcoded 0 for connections with the real active-connection count from TenantMetrics
             m.LatencyBuckets.Percentile(0.50).Microseconds(),
             m.LatencyBuckets.Percentile(0.95).Microseconds(),
             m.LatencyBuckets.Percentile(0.99).Microseconds(),
             m.BytesIn.Load(), m.BytesOut.Load(),
         )
+        // TODO: don't discard the error with `_, _` — log it or push it to a
+        //       dead-letter queue so failed flushes are visible in alerting.
         return true
     })
+    // TODO: after flushing, trigger the retention-cleanup query
+    //       (DELETE ... WHERE captured_at < NOW() - INTERVAL '90 days')
+    //       either here or in a separate scheduled goroutine wired into FlushLoop.
 }
 ```
 
@@ -1936,10 +2000,17 @@ func (ms *MetricsStorage) HourlySummary(
     var result []HourlyRow
     for rows.Next() {
         var r HourlyRow
+        // TODO: handle the error returned by rows.Scan — a scan failure
+        //       silently produces a zero-value HourlyRow in the result set,
+        //       which is misleading and hard to debug.
         rows.Scan(&r.Hour, &r.OpsDelta, &r.AvgP95, &r.PeakMemory, &r.PeakKeys)
         result = append(result, r)
     }
+    // TODO: check rows.Err() after the loop to surface any error that occurred
+    //       during iteration — omitting this is a common pgx gotcha.
     return result, nil
+    // TODO: add a DailySummary / WeeklySummary variant of this query so the
+    //       dashboard can render different zoom levels without resampling hourly rows.
 }
 ```
 

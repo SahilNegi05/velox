@@ -29,7 +29,6 @@ import (
 // Sentinel errors  (shared across the tenant package)
 // ---------------------------------------------------------------------------
 
-// TODO(step-4): Move these to a dedicated errors.go if the list grows.
 var (
 	// ErrTenantNotFound is returned when a looked-up tenant does not exist.
 	ErrTenantNotFound = tenantError("tenant not found")
@@ -70,37 +69,30 @@ const (
 // Set stores a key-value pair in the tenant's store after checking that the
 // operation will not breach memory or key-count quotas.
 //
-// TODO(step-4-1): Call t.Store.GetKeySize(key) to get the current byte cost
 //
 //	of the key (returns 0 if the key does not yet exist).
 //
-// TODO(step-4-2): Compute:
 //
 //	newSize := len(key) + len(value) + 16  // 16 = overhead estimate
 //	delta   := newSize - oldSize
 //
-// TODO(step-4-3): Memory check:
 //
 //	if atomic.LoadInt64(&t.Stats.CurrentMemory) + delta > t.Quota.MaxMemory {
 //	    return ErrQuotaExceeded
 //	}
 //
-// TODO(step-4-4): Key-count check (only when it's a NEW key, i.e. oldSize == 0):
 //
 //	if oldSize == 0 && atomic.LoadInt64(&t.Stats.CurrentKeys) >= t.Quota.MaxKeys {
 //	    return ErrQuotaExceeded
 //	}
 //
-// TODO(step-4-5): Call t.Store.Set(key, value, 0) — forward the actual write.
 //
 //	Return the error immediately if the store write fails.
 //
-// TODO(step-4-6): Update stats atomically AFTER the successful store write:
 //
 //	atomic.AddInt64(&t.Stats.CurrentMemory, delta)
 //	if oldSize == 0 { atomic.AddInt64(&t.Stats.CurrentKeys, 1) }
 //
-// TODO(step-4-7): Return nil.
 func (t *Tenant) Set(key, value string) error {
 	// step-4-1: get the current byte cost of the key (0 if it does not exist yet).
 	oldSize := t.Store.GetKeySize(key)
@@ -136,25 +128,19 @@ func (t *Tenant) Set(key, value string) error {
 
 // Del removes a key from the tenant's store and reclaims its quota allocation.
 //
-// TODO(step-4-1): Call t.Store.GetKeySize(key) to capture the byte cost
 //
 //	before deletion.  If size == 0 the key doesn't exist — return nil early.
 //
-// TODO(step-4-2): Call t.Store.Del(key).  If it returns false (key already gone),
 //
 //	return nil — nothing to reclaim.
 //
-// TODO(step-4-3): Reclaim memory atomically:
 //
 //	atomic.AddInt64(&t.Stats.CurrentMemory, -int64(size))
 //
-// TODO(step-4-4): Decrement key count atomically:
 //
 //	atomic.AddInt64(&t.Stats.CurrentKeys, -1)
 //
-// TODO(step-4-5): Return nil.
 func (t *Tenant) Del(key string) error {
-	// TODO(step-4-1 → step-4-5): implement quota-aware del
 	size := t.Store.GetKeySize(key)
 	if size == 0 {
 		return nil
@@ -171,7 +157,6 @@ func (t *Tenant) Del(key string) error {
 // delta bytes would push CurrentMemory over MaxMemory, and nil otherwise.
 // It does NOT modify any state — safe to call from concurrent goroutines.
 //
-// TODO(step-4): Implement:
 //
 //	if atomic.LoadInt64(&t.Stats.CurrentMemory)+delta > t.Quota.MaxMemory {
 //	    return ErrQuotaExceeded

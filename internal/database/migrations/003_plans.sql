@@ -1,0 +1,7 @@
+-- TODO: Implement plans and billing database schema.
+--
+-- Best Practices:
+-- - Add `plans` table with id, name, pricing, quotas (max_memory, max_keys, max_connections, max_ops_per_sec).
+-- - Seed default plans (e.g., 'free', 'pro', 'enterprise') functioning as idempotency-safe inserts (ON CONFLICT DO NOTHING).
+-- - Add `usage_records` table to support metered billing, tracked over specific period_starts and period_ends.
+-- - Add indices on tenant and time for efficient bulk usage scans (index usage_tenant_period).

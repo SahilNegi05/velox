@@ -1,1 +1,54 @@
-FROM baseImage
+# ─── Stage 1: Dependency cache ────────────────────────────────────────────────
+# Separate layer for go.mod/go.sum so module downloads are only re-run when
+# dependencies actually change, not on every source edit.
+FROM golang:1.24-alpine AS deps
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download -x && go mod verify
+
+# ─── Stage 2: Build ───────────────────────────────────────────────────────────
+FROM deps AS builder
+
+# Copy only source — avoids invalidating the layer if test/doc files change.
+COPY . .
+
+# CGO_ENABLED=0  → fully static binary (no libc dependency)
+# -ldflags "-s -w" → strip debug symbols and DWARF → ~30% smaller
+# -trimpath → remove build-host paths from binary (reproducible + security)
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build \
+    -ldflags="-s -w -extldflags=-static" \
+    -trimpath \
+    -o /out/bytejar-server \
+    ./cmd/server
+
+# ─── Stage 3: Runtime (distroless) ────────────────────────────────────────────
+# gcr.io/distroless/static-debian12:nonroot contains:
+#   - CA certificates (for TLS to Postgres/Stripe)
+#   - timezone data
+#   - nothing else — no shell, no package manager, no attack surface
+FROM gcr.io/distroless/static-debian12:nonroot
+
+# Copy the static binary and default snapshot directory placeholder.
+COPY --from=builder /out/bytejar-server /bytejar-server
+
+# /data is the VOLUME mount point for persistent snapshots.
+# We create it here so Docker knows to treat it as a volume-mount candidate.
+VOLUME ["/data"]
+
+# RESP protocol port (Redis-compatible)
+EXPOSE 6380
+
+# Healthcheck: open a TCP connection (no shell available, use exec variant).
+# The server binary exposes :6380; a successful TCP dial = alive.
+HEALTHCHECK \
+    --interval=30s \
+    --timeout=5s \
+    --start-period=15s \
+    --retries=3 \
+    CMD ["/bytejar-server", "healthcheck"]
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/bytejar-server"]

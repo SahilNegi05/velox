@@ -106,7 +106,7 @@ OK
 
 <img src="docs/arch.png" alt="ByteJar Architecture" width="100%" />
 
-```mermaid
+<!-- ```mermaid
 
 graph TB
     %% ── Client Layer ──────────────────────────────────────────
@@ -210,7 +210,7 @@ graph TB
     class SNAPSHOT persistStyle
     class USERS_T,TENANTS_T,PLANS_T,METRICS_T dbStyle
     class EXPIRY,SNAP_SCHED bgStyle
-```
+``` -->
 
 ---
 

@@ -1,0 +1,23 @@
+# deployments/kubernetes/letsencrypt-issuer.yaml
+#
+# Apply this once per cluster before deploying the Ingress.
+#   kubectl apply -f deployments/kubernetes/letsencrypt-issuer.yaml
+#
+# Replace the email address with a real address so Let's Encrypt can contact
+# you about certificate expiry and important policy changes.
+
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    # IMPORTANT: Replace with a real address.
+    email: ops@bytejar.io
+    privateKeySecretRef:
+      name: letsencrypt-prod-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx

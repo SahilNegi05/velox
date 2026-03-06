@@ -65,3 +65,35 @@ func NewValueString(v string, ttl time.Duration) *Value {
 		ExpiresAt: expiresAt,
 	}
 }
+
+// SizeBytes returns an estimate of how many bytes this value occupies in memory.
+// Used by the quota layer (tenant/quota.go) and the metrics instrumentation in
+// store.go to keep CurrentMemory accurate.
+// Overhead constant of 16 matches the estimate in GetKeySize.
+func (v *Value) SizeBytes() int {
+	const overhead = 16
+	switch d := v.Data.(type) {
+	case string:
+		return len(d) + overhead
+	case []string:
+		total := overhead
+		for _, s := range d {
+			total += len(s)
+		}
+		return total
+	case map[string]string:
+		total := overhead
+		for k, val := range d {
+			total += len(k) + len(val)
+		}
+		return total
+	case map[string]struct{}:
+		total := overhead
+		for k := range d {
+			total += len(k)
+		}
+		return total
+	default:
+		return overhead
+	}
+}

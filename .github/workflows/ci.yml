@@ -1,0 +1,189 @@
+name: CI
+
+# Trigger on every push to main and on every PR targeting main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel any in-progress run for the same branch/PR to save runner minutes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.24"
+  NODE_VERSION: "20"
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository }}
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job 1 — Go: lint + unit tests
+# ──────────────────────────────────────────────────────────────────────────────
+jobs:
+  test-go:
+    name: Go — lint & test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB:       bytejar_test
+          POSTGRES_USER:     test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true                   # cache GOPATH/pkg/mod between runs
+
+      # Run migrations so integration tests get a valid schema.
+      - name: Apply migrations
+        run: go run ./cmd/migrate
+        env:
+          DATABASE_URL: postgres://test:test@localhost:5432/bytejar_test?sslmode=disable
+
+      # golangci-lint is the standard multi-linter aggregator; runs ~30 linters
+      # in parallel in a single pass — much faster than running them separately.
+      - name: Lint (golangci-lint)
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=5m
+
+      # -race: detects data races (mandatory for concurrent code).
+      # -cover: emit coverage profile for upload to Codecov.
+      - name: Test (race + coverage)
+        run: |
+          go test \
+            -race \
+            -coverprofile=coverage.out \
+            -covermode=atomic \
+            ./...
+        env:
+          DATABASE_URL: postgres://test:test@localhost:5432/bytejar_test?sslmode=disable
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage.out
+          fail_ci_if_error: false       # don't block PRs if Codecov is down
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job 2 — Web: lint + type-check + build
+# ──────────────────────────────────────────────────────────────────────────────
+  test-web:
+    name: Web — lint & build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --frozen-lockfile
+
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      - name: Type-check & build
+        # tsc -b (via `npm run build`) fails on type errors —
+        # this is our type safety gate in CI.
+        run: npm run build
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Job 3 — Build & push Docker images
+# Only runs on pushes to main (not on PRs) to avoid pushing unreviewed code.
+# ──────────────────────────────────────────────────────────────────────────────
+  build-push:
+    name: Build & push images
+    needs: [test-go, test-web]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write    # required to push to ghcr.io
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: server
+            dockerfile: deployments/docker/Dockerfile.server
+          - service: api
+            dockerfile: deployments/docker/Dockerfile.api
+          - service: web
+            dockerfile: deployments/docker/Dockerfile.web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # BuildKit enables cache mounts, parallel stages, and inline cache.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Produce two tags:
+      #   1. <sha>  — immutable, used by K8s manifests
+      #   2. latest — convenient for local docker pull
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}
+          tags: |
+            type=sha,prefix=,format=short
+            type=raw,value=latest
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # GitHub Actions cache speeds up subsequent builds for the same branch.
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to:   type=gha,mode=max,scope=${{ matrix.service }}
+          # Build for amd64 and arm64 (cheaper cloud instances).
+          platforms: linux/amd64,linux/arm64
+
+      # Write the pushed SHA tag to job summary so it's easy to copy-paste
+      # into Kubernetes manifests or deployment scripts.
+      - name: Write image digest to summary
+        run: |
+          echo "### ${{ matrix.service }} image" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY

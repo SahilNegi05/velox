@@ -1,0 +1,156 @@
+# deployments/kubernetes/service.yaml
+#
+# Contains:
+#   - Service:  bytejar-server (ClusterIP for RESP protocol)
+#   - Service:  bytejar-api    (ClusterIP for HTTP REST)
+#   - HPA:      bytejar-api    (CPU-based autoscaling 2–10 replicas)
+#   - Ingress:  bytejar-ingress (TLS via cert-manager + Let's Encrypt)
+
+---
+# ── Cache Server Service ───────────────────────────────────────────────────────
+# ClusterIP — only accessible from within the cluster.
+# External clients (Redis-compatible SDKs) reach it via the Ingress or a
+# NodePort/LoadBalancer Service added separately per environment.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bytejar-server
+  namespace: bytejar
+  labels:
+    app.kubernetes.io/name:      bytejar
+    app.kubernetes.io/component: server
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name:      bytejar
+    app.kubernetes.io/component: server
+  ports:
+    - name: resp
+      port: 6380
+      targetPort: 6380
+      protocol: TCP
+
+---
+# ── API Server Service ─────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: bytejar-api
+  namespace: bytejar
+  labels:
+    app.kubernetes.io/name:      bytejar
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name:      bytejar
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+
+---
+# ── Horizontal Pod Autoscaler — API ───────────────────────────────────────────
+# Scales the API Deployment between 2 and 10 replicas.
+# Triggers when average CPU utilisation across all pods exceeds 70%.
+# minReplicas=2 ensures at least one HA pair is always running.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bytejar-api-hpa
+  namespace: bytejar
+  labels:
+    app.kubernetes.io/name:      bytejar
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: bytejar-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    # Also scale on memory utilisation to protect against memory leaks.
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  # Behavior controls: scale up fast, scale down conservatively.
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300   # 5-min cooldown before removing pods
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+
+---
+# ── Ingress with TLS ───────────────────────────────────────────────────────────
+# Requires:
+#   - An ingress controller (e.g. nginx-ingress or Traefik) installed in the cluster
+#   - cert-manager with a ClusterIssuer named "letsencrypt-prod"
+#
+# Install cert-manager:
+#   kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+#
+# Create the ClusterIssuer (update your email):
+#   kubectl apply -f deployments/kubernetes/letsencrypt-issuer.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: bytejar-ingress
+  namespace: bytejar
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # Strip /api prefix so handlers receive paths starting with /api/v1/...
+    # (remove if your handlers already include the /api prefix)
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    # Rate-limit at the ingress layer — complements the in-app rate limiter.
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.bytejar.io
+        - app.bytejar.io
+      secretName: bytejar-tls
+  rules:
+    # API endpoints
+    - host: api.bytejar.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bytejar-api
+                port:
+                  number: 8080
+    # Web dashboard
+    - host: app.bytejar.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bytejar-web
+                port:
+                  number: 80

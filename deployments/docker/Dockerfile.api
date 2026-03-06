@@ -1,1 +1,49 @@
-FROM baseImage
+# ─── Stage 1: Dependency cache ────────────────────────────────────────────────
+FROM golang:1.24-alpine AS deps
+
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN go mod download -x && go mod verify
+
+# ─── Stage 2: Build ───────────────────────────────────────────────────────────
+FROM deps AS builder
+
+COPY . .
+
+# Build both the API server and the migrate binary in one pass.
+# Having migrate in the same image means the "migrate" init-container / job
+# can use the same image tag as the API, guaranteeing version alignment.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build \
+    -ldflags="-s -w -extldflags=-static" \
+    -trimpath \
+    -o /out/bytejar-api \
+    ./cmd/api && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build \
+    -ldflags="-s -w -extldflags=-static" \
+    -trimpath \
+    -o /out/bytejar-migrate \
+    ./cmd/migrate
+
+# ─── Stage 3: Runtime ─────────────────────────────────────────────────────────
+FROM gcr.io/distroless/static-debian12:nonroot
+
+# Both binaries live in the same image — controlled at runtime by ENTRYPOINT.
+# K8s Jobs use the "migrate" entrypoint; the Deployment uses "api".
+COPY --from=builder /out/bytejar-api     /bytejar-api
+COPY --from=builder /out/bytejar-migrate /bytejar-migrate
+
+# HTTP REST API port
+EXPOSE 8080
+
+HEALTHCHECK \
+    --interval=15s \
+    --timeout=3s \
+    --start-period=10s \
+    --retries=3 \
+    CMD ["/bytejar-api", "healthcheck"]
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/bytejar-api"]

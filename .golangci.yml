@@ -1,0 +1,55 @@
+# .golangci.yml — golangci-lint configuration
+# Docs: https://golangci-lint.run/usage/configuration/
+#
+# Used by: .github/workflows/ci.yml (golangci/golangci-lint-action)
+# Run locally: golangci-lint run ./...
+
+linters:
+  enable:
+    - errcheck       # check error return values are handled
+    - govet          # go vet (standard)
+    - staticcheck    # SA lint rules (successor to megacheck)
+    - unused         # report unused code
+    - gosimple       # simplification suggestions
+    - ineffassign    # detect unused assignments
+    - typecheck      # ensure types compile correctly
+    - gofmt          # enforce gofmt formatting
+    - goimports      # enforce goimports ordering
+    - misspell       # find misspelled English words in comments
+    - gocritic       # additional opinionated rules
+    - noctx          # detect http.Request without context
+    - bodyclose      # ensure http.Response.Body is always closed
+    - sqlcloserows   # ensure sql.Rows.Close is called
+
+linters-settings:
+  errcheck:
+    check-type-assertions: true
+    check-blank: true
+
+  govet:
+    enable-all: true
+
+  goimports:
+    local-prefixes: ByteJar
+
+  gocritic:
+    enabled-tags:
+      - diagnostic
+      - style
+      - performance
+
+issues:
+  # Don't report long lines in generated files or vendor.
+  exclude-dirs:
+    - vendor
+    - .gocache
+
+  # Allow main packages to not check all errors (e.g. fmt.Println).
+  exclude-rules:
+    - path: cmd/
+      linters: [errcheck]
+      text: "fmt\\.Print"
+
+run:
+  timeout: 5m
+  go: "1.24"

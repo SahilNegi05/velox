@@ -20,6 +20,7 @@ package protocol
 
 import (
 	"ByteJar/internal/store"
+	"ByteJar/internal/tenant"
 	"errors"
 	"fmt"
 	"io"
@@ -34,18 +35,30 @@ type Connection struct {
 	conn     net.Conn
 	parser   *Parser
 	writer   *Writer
-	tenantID string       // set after AUTH; empty means unauthenticated
-	store    *store.Store // Wire the backend store
+	tenantID string                // set after AUTH; empty means unauthenticated
+	manager  *tenant.TenantManager // Multi-tenant manager
 }
 
 // NewConnection wraps a raw net.Conn with a Parser and Writer.
-func NewConnection(conn net.Conn, backendStore *store.Store) *Connection {
+func NewConnection(conn net.Conn, tm *tenant.TenantManager) *Connection {
 	return &Connection{
-		conn:   conn,
-		parser: NewParser(conn),
-		writer: NewWriter(conn),
-		store:  backendStore,
+		conn:    conn,
+		parser:  NewParser(conn),
+		writer:  NewWriter(conn),
+		manager: tm,
 	}
+}
+
+// getStore resolves the active tenant store, enforcing authentication.
+func (c *Connection) getStore() (*store.Store, error) {
+	if c.tenantID == "" {
+		return nil, errors.New("NOAUTH Authentication required.")
+	}
+	t, err := c.manager.GetTenant(c.tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid tenant: %v", err)
+	}
+	return t.Store, nil
 }
 
 // Handle is the main read-parse-execute-respond loop for a single client.
@@ -124,8 +137,13 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'SET' command")
 			return
 		}
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
 		// Basic SET; EX/PX option parsing can be added later
-		if err := c.store.ExecuteSet(cmd.Args[0], cmd.Args[1], 0); err != nil {
+		if err := s.ExecuteSet(cmd.Args[0], cmd.Args[1], 0); err != nil {
 			_ = c.writer.WriteError("ERR " + err.Error())
 			return
 		}
@@ -136,7 +154,12 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'GET' command")
 			return
 		}
-		val, err := c.store.ExecuteGet(cmd.Args[0])
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		val, err := s.ExecuteGet(cmd.Args[0])
 		if errors.Is(err, store.ErrKeyNotFound) {
 			_ = c.writer.WriteNil()
 			return
@@ -156,10 +179,15 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'DEL' command")
 			return
 		}
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
 		// Iterate over all provided keys and accumulate the deleted count
 		total := 0
 		for _, key := range cmd.Args {
-			n, _ := c.store.ExecuteDel(key)
+			n, _ := s.ExecuteDel(key)
 			total += n
 		}
 		_ = c.writer.WriteInteger(int64(total))
@@ -169,7 +197,12 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'EXISTS' command")
 			return
 		}
-		n, _ := c.store.ExecuteExists(cmd.Args[0])
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		n, _ := s.ExecuteExists(cmd.Args[0])
 		_ = c.writer.WriteInteger(int64(n))
 
 	case "TTL":
@@ -177,12 +210,22 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'TTL' command")
 			return
 		}
-		ttl, _ := c.store.ExecuteTTL(cmd.Args[0])
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		ttl, _ := s.ExecuteTTL(cmd.Args[0])
 		_ = c.writer.WriteInteger(ttl)
 
 	case "EXPIRE":
 		if len(cmd.Args) != 2 {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'EXPIRE' command")
+			return
+		}
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
 			return
 		}
 		// Parse seconds as an integer, then convert to time.Duration
@@ -191,7 +234,7 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR value is not an integer or out of range")
 			return
 		}
-		ok, _ := c.store.ExecuteExpire(cmd.Args[0], time.Duration(secs)*time.Second)
+		ok, _ := s.ExecuteExpire(cmd.Args[0], time.Duration(secs)*time.Second)
 		if ok {
 			_ = c.writer.WriteInteger(1)
 		} else {
@@ -206,7 +249,12 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'LPUSH' command")
 			return
 		}
-		n, err := c.store.ExecuteLPush(cmd.Args[0], cmd.Args[1:]...)
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		n, err := s.ExecuteLPush(cmd.Args[0], cmd.Args[1:]...)
 		if errors.Is(err, store.ErrWrongType) {
 			_ = c.writer.WriteError("WRONGTYPE Operation against a key holding the wrong kind of value")
 			return
@@ -221,7 +269,12 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'HSET' command")
 			return
 		}
-		n, err := c.store.ExecuteHSet(cmd.Args[0], cmd.Args[1], cmd.Args[2])
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		n, err := s.ExecuteHSet(cmd.Args[0], cmd.Args[1], cmd.Args[2])
 		if errors.Is(err, store.ErrWrongType) {
 			_ = c.writer.WriteError("WRONGTYPE Operation against a key holding the wrong kind of value")
 			return
