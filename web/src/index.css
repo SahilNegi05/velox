@@ -3,67 +3,57 @@
 @tailwind utilities;
 
 @layer base {
-  body {
-    font-family: "Noto Sans", sans-serif;
+  :root {
+    /* Brand Colors (from Caplen redesign reference) */
+    --color-primary: #B8A4FF; /* Lavender */
+    --color-primary-hover: #A18BFC;
+    
+    --color-secondary: #F4E0C2; /* Cream */
+    --color-accent: #E7FF57; /* Lime */
+    
+    --color-dark: #232347; /* Primary dark */
+    
+    /* Layout Mapping - Light Theme */
+    --color-background-app: #F5F5F7; 
+    --color-surface: #FFFFFF; /* White cards */
+    --color-surface-dark: #232347; /* Dark hero card */
+    --color-surface-border: #E5E5EA; /* Soft borders */
+    
+    /* Text */
+    --color-text-main: #1D1D1F;
+    --color-text-dim: #7B7B8A;
+    --color-text-inverse: #FFFFFF;
   }
+
+  body {
+    font-family: "Inter", sans-serif;
+    background-color: var(--color-background-app);
+    color: var(--color-text-main);
+  }
+  
   h1, h2, h3, h4, h5, h6 {
-    font-family: "Space Grotesk", sans-serif;
+    font-family: "Inter", sans-serif;
+    letter-spacing: -0.02em;
   }
 }
 
 @layer utilities {
-  .text-glow {
-    text-shadow: 0 0 30px rgba(0, 243, 255, 0.6);
+  .card-soft {
+    background: var(--color-surface);
+    border-radius: 24px; /* Large rounded corners */
+    box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.05);
+    border: 1px solid var(--color-surface-border);
+    transition: all 0.2s ease;
   }
-  .glass-panel {
-    background: rgba(15, 15, 19, 0.6);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(30, 30, 36, 0.4);
-    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+  .card-soft:hover {
+    box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.08);
+    transform: translateY(-2px);
   }
-  .scene-3d {
-    perspective: 1200px;
-    transform-style: preserve-3d;
-  }
-  .card-3d {
-    transform-style: preserve-3d;
-    transition: transform 0.5s ease-out;
-    background: rgba(10, 10, 15, 0.4);
-    backdrop-filter: blur(8px);
-    border: 1px solid rgba(0, 243, 255, 0.2);
-    box-shadow: 
-      0 0 15px rgba(0, 243, 255, 0.1),
-      inset 0 0 20px rgba(157, 78, 221, 0.05);
-  }
-  .card-3d:hover {
-    transform: translateZ(20px) rotateX(2deg) rotateY(-2deg);
-    border-color: rgba(0, 243, 255, 0.6);
-    box-shadow: 
-      0 20px 40px rgba(0,0,0,0.8),
-      0 0 30px rgba(0, 243, 255, 0.3),
-      inset 0 0 20px rgba(157, 78, 221, 0.2);
-  }
-  .wireframe-bg {
-    background-image: 
-      linear-gradient(rgba(0, 243, 255, 0.1) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(157, 78, 221, 0.1) 1px, transparent 1px);
-    background-size: 40px 40px;
-    transform: perspective(500px) rotateX(60deg) translateY(-100px) scale(2);
-    mask-image: linear-gradient(to bottom, transparent, black 20%, black 80%, transparent);
-    -webkit-mask-image: linear-gradient(to bottom, transparent, black 20%, black 80%, transparent);
-  }
-  .floating-element {
-    animation: float 6s ease-in-out infinite;
-  }
-  .floating-element-delayed {
-    animation: float 8s ease-in-out infinite;
-    animation-delay: 1s;
-  }
-  .glow-text {
-    text-shadow: 0 0 20px rgba(0, 243, 255, 0.5);
-  }
-  .glow-box {
-    box-shadow: 0 0 40px -10px rgba(0, 243, 255, 0.15);
+  
+  .card-dark {
+    background: var(--color-surface-dark);
+    border-radius: 24px;
+    color: var(--color-text-inverse);
   }
 }
 
@@ -71,18 +61,31 @@
     width: 8px;
 }
 ::-webkit-scrollbar-track {
-    background: #0a1118; 
+    background: var(--color-background-app); 
 }
 ::-webkit-scrollbar-thumb {
-    background: #1e3a4a; 
-    border-radius: 4px;
+    background: #D1D1D6; 
+    border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #00f3ff; 
+    background: #A1A1AA; 
 }
 
-@keyframes float {
-  0% { transform: translateY(0px) rotate(0deg); }
-  50% { transform: translateY(-15px) rotate(1deg); }
-  100% { transform: translateY(0px) rotate(0deg); }
+@keyframes blob-float {
+  0% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(30px, -50px) scale(1.1); }
+  66% { transform: translate(-20px, 20px) scale(0.9); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+.animate-blob {
+  animation: blob-float 20s infinite alternate ease-in-out;
+}
+
+.animation-delay-2000 {
+  animation-delay: 2s;
+}
+
+.animation-delay-4000 {
+  animation-delay: 4s;
 }

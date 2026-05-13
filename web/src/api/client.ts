@@ -1,7 +1,172 @@
-// TODO: Implement API Client for Web Dashboard (Phase 4, Step 14).
+// api/client.ts — ByteJar API client
 //
-// Best Practices:
-// - Encapsulate native fetch inside an API Client class or typed closures.
-// - Store access token proactively in localStorage securely and hydrate the "Authorization: Bearer" headers.
-// - Intercept 401 Unauthorized responses transparently to automatically refresh tokens.
-// - Define strongly typed interfaces/types for Request and Response objects (Tenant, Metrics history).
+// Responsibilities:
+//   - Stores access/refresh tokens in localStorage.
+//   - Injects "Authorization: Bearer <token>" on every protected request.
+//   - Transparently refreshes the access token on 401, then retries once.
+//   - Exposes strongly-typed helper functions for auth and tenant endpoints.
+
+const BASE_URL = '/api/v1';
+
+// ---------------------------------------------------------------------------
+// Token storage
+// ---------------------------------------------------------------------------
+
+const KEYS = {
+  ACCESS:  'bj_access_token',
+  REFRESH: 'bj_refresh_token',
+} as const;
+
+export const TokenStore = {
+  getAccess:     ()      => localStorage.getItem(KEYS.ACCESS),
+  getRefresh:    ()      => localStorage.getItem(KEYS.REFRESH),
+  setTokens:     (access: string, refresh: string) => {
+    localStorage.setItem(KEYS.ACCESS, access);
+    localStorage.setItem(KEYS.REFRESH, refresh);
+  },
+  clearTokens:   ()      => {
+    localStorage.removeItem(KEYS.ACCESS);
+    localStorage.removeItem(KEYS.REFRESH);
+  },
+  isAuthenticated: ()    => !!localStorage.getItem(KEYS.ACCESS),
+};
+
+// ---------------------------------------------------------------------------
+// Typed request/response shapes
+// ---------------------------------------------------------------------------
+
+export interface AuthResponse {
+  access_token:  string;
+  refresh_token: string;
+  expires_in:    number;
+}
+
+export interface SignupPayload {
+  name:     string;
+  email:    string;
+  password: string;
+}
+
+export interface LoginPayload {
+  email:    string;
+  password: string;
+}
+
+export interface ApiError {
+  error?:  string;
+  errors?: Record<string, string>;
+}
+
+// ---------------------------------------------------------------------------
+// Core fetch wrapper
+// ---------------------------------------------------------------------------
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  _retry = true,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> ?? {}),
+  };
+
+  const access = TokenStore.getAccess();
+  if (access) headers['Authorization'] = `Bearer ${access}`;
+
+  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+
+  // Transparent token refresh on 401.
+  if (res.status === 401 && _retry) {
+    const refreshed = await tryRefresh();
+    if (refreshed) {
+      return request<T>(path, options, false); // retry once
+    }
+    // Refresh failed — clear tokens so UI falls back to login.
+    TokenStore.clearTokens();
+    throw new ApiClientError('Session expired. Please log in again.', 401);
+  }
+
+  if (!res.ok) {
+    const body: ApiError = await res.json().catch(() => ({}));
+    const message =
+      body.error ??
+      Object.values(body.errors ?? {}).join(', ') ??
+      `HTTP ${res.status}`;
+    throw new ApiClientError(message, res.status, body.errors);
+  }
+
+  // 204 No Content has no body.
+  if (res.status === 204) return undefined as unknown as T;
+
+  return res.json() as Promise<T>;
+}
+
+// ---------------------------------------------------------------------------
+// Token refresh helper
+// ---------------------------------------------------------------------------
+
+async function tryRefresh(): Promise<boolean> {
+  const refresh = TokenStore.getRefresh();
+  if (!refresh) return false;
+
+  try {
+    const res = await fetch(`${BASE_URL}/auth/refresh`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ refresh_token: refresh }),
+    });
+
+    if (!res.ok) return false;
+
+    const data: AuthResponse = await res.json();
+    TokenStore.setTokens(data.access_token, data.refresh_token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Custom error class
+// ---------------------------------------------------------------------------
+
+export class ApiClientError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public fieldErrors?: Record<string, string>,
+  ) {
+    super(message);
+    this.name = 'ApiClientError';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auth endpoints
+// ---------------------------------------------------------------------------
+
+export const authApi = {
+  signup: (payload: SignupPayload): Promise<AuthResponse> =>
+    request('/auth/signup', {
+      method: 'POST',
+      body:   JSON.stringify(payload),
+    }),
+
+  login: (payload: LoginPayload): Promise<AuthResponse> =>
+    request('/auth/login', {
+      method: 'POST',
+      body:   JSON.stringify(payload),
+    }),
+
+  logout: async (): Promise<void> => {
+    const refresh = TokenStore.getRefresh();
+    if (refresh) {
+      await request('/auth/logout', {
+        method: 'POST',
+        body:   JSON.stringify({ refresh_token: refresh }),
+      }).catch(() => {/* best-effort */});
+    }
+    TokenStore.clearTokens();
+  },
+};

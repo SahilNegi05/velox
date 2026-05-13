@@ -24,33 +24,32 @@ export function TabbedCodeBlock({ tabs, activeTab: controlledTab, defaultTab, on
   const activeContent = tabs.find((t) => t.id === activeTab)?.content;
 
   const handleCopy = () => {
-    // Basic copy implementation. Real app might want to extract text content more robustly.
     const text = typeof activeContent === 'string' ? activeContent : '';
     navigator.clipboard.writeText(text).catch(() => {});
   };
 
   return (
-    <div className="flex flex-col min-h-full border border-border-dark rounded-xl overflow-hidden shadow-lg bg-[#0b1221]">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border-dark bg-surface-dark-lighter/30 backdrop-blur-sm">
-        <div className="flex gap-4">
+    <div className="flex flex-col h-full border border-surface-border rounded-3xl overflow-hidden shadow-2xl bg-dark">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-white/5 backdrop-blur-md">
+        <div className="flex gap-6">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => handleTabClick(tab.id)}
-              className={`text-xs font-medium pb-3 -mb-3.5 transition-all
+              className={`text-sm font-semibold pb-4 -mb-[17px] transition-all
                 ${activeTab === tab.id
-                  ? 'text-white font-bold border-b-2 border-primary shadow-[0_4px_10px_-4px_rgba(6,182,212,0.5)]'
-                  : 'text-text-muted hover:text-white hover:border-b-2 hover:border-slate-500'}`}
+                  ? 'text-white border-b-2 border-primary'
+                  : 'text-white/50 hover:text-white/80 hover:border-b-2 hover:border-white/30'}`}
             >
               {tab.label}
             </button>
           ))}
         </div>
-        <button onClick={handleCopy} className="text-text-muted hover:text-white transition-colors" aria-label="Copy code">
-          <Copy className="w-4 h-4" />
+        <button onClick={handleCopy} className="text-white/50 hover:text-white transition-colors" aria-label="Copy code">
+          <Copy className="w-5 h-5" />
         </button>
       </div>
-      <div className="p-6 overflow-x-auto">
+      <div className="p-6 overflow-x-auto flex-1">
         {activeContent}
       </div>
     </div>

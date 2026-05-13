@@ -1,141 +1,218 @@
-import { Link } from 'react-router-dom';
-import { Database, Zap, Cloud, Mail, Lock } from 'lucide-react';
-import { Button } from './components/ui/Button';
+import { useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Database, Zap, Cloud, Mail, Lock, Eye, EyeOff, Loader2, AlertCircle, ArrowRight } from 'lucide-react';
 import { APP_NAME } from './constants';
+import { useAuth } from './auth/AuthContext';
+import { ApiClientError } from './api/client';
 
 export default function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+
+  // Form state
+  const [email, setEmail]       = useState('');
+  const [password, setPassword] = useState('');
+  const [showPw, setShowPw]     = useState(false);
+
+  // Submission state
+  const [loading, setLoading]         = useState(false);
+  const [globalError, setGlobalError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setGlobalError('');
+    setFieldErrors({});
+
+    // Basic client-side guard
+    if (!email || !password) {
+      setFieldErrors({ email: !email ? 'Email is required' : '', password: !password ? 'Password is required' : '' });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await login({ email, password });
+      navigate('/dashboard');
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.fieldErrors) {
+          setFieldErrors(err.fieldErrors);
+        } else {
+          setGlobalError(err.message);
+        }
+      } else {
+        setGlobalError('An unexpected error occurred. Please try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <div className="relative flex min-h-screen w-full flex-col bg-background-dark text-white">
-      <header className="flex items-center justify-between border-b border-surface-border bg-background-dark/95 px-6 py-4 backdrop-blur-md sticky top-0 z-50">
-        <Link to="/" className="flex items-center gap-3">
-          <div className="text-primary drop-shadow-[0_0_8px_rgba(0,243,255,0.5)]">
-            <Database className="w-8 h-8" />
+    <div className="min-h-screen w-full flex bg-background-app text-text-main font-sans">
+      
+      {/* Left Pane - Branding & Illustration */}
+      <div className="hidden lg:flex flex-col justify-between w-5/12 bg-dark p-12 text-white relative overflow-hidden">
+        {/* Subtle background decoration */}
+        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/20 rounded-full blur-[100px] translate-x-1/3 -translate-y-1/3 pointer-events-none"></div>
+        
+        <div className="relative z-10">
+          <Link to="/" className="flex items-center gap-3 mb-16 inline-flex">
+            <div className="text-accent">
+              <Database className="w-8 h-8" />
+            </div>
+            <span className="text-white text-2xl font-bold tracking-tight">{APP_NAME}</span>
+          </Link>
+
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary/20 text-primary text-sm font-semibold mb-8">
+            <span className="w-2 h-2 rounded-full bg-primary"></span>
+            Welcome Back
           </div>
-          <span className="text-white text-xl font-bold tracking-tight">{APP_NAME}</span>
-        </Link>
-        <div className="hidden md:flex items-center gap-6">
-          <a className="text-text-dim hover:text-white text-sm font-medium transition-colors" href="#">Pricing</a>
-          <a className="text-text-dim hover:text-white text-sm font-medium transition-colors" href="#">Docs</a>
-          <span className="h-4 w-px bg-surface-border" />
-          <Link className="text-white text-sm font-medium hover:text-primary transition-colors" to="/signup">
+          
+          <h1 className="text-4xl xl:text-5xl font-bold leading-tight mb-6">
+            Log in to your <br/>
+            <span className="text-primary">control plane.</span>
+          </h1>
+          <p className="text-white/70 text-lg max-w-sm mb-12 leading-relaxed">
+            Manage your high-throughput applications and scale your in-memory infrastructure with ease.
+          </p>
+        </div>
+
+        <div className="relative z-10 grid gap-4">
+          {[
+            { Icon: Zap,   title: 'Ultra Low Latency', desc: 'Sub-millisecond reads/writes optimized for edge.' },
+            { Icon: Cloud, title: '99.999% Uptime',    desc: 'Multi-zone availability with auto-failover.' },
+          ].map(({ Icon, title, desc }) => (
+            <div key={title} className="flex items-start gap-5 p-5 rounded-3xl bg-white/5 border border-white/10 backdrop-blur-sm">
+              <div className="p-3 rounded-2xl bg-primary/20 text-primary">
+                <Icon className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="font-bold text-white mb-1">{title}</h3>
+                <p className="text-sm text-white/60">{desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Right Pane - Form */}
+      <div className="flex-1 flex flex-col justify-center items-center p-8 sm:p-12">
+        
+        {/* Mobile Header (only visible on small screens) */}
+        <div className="lg:hidden w-full max-w-md mb-12 flex justify-between items-center">
+          <Link to="/" className="flex items-center gap-2">
+            <div className="text-dark">
+              <Database className="w-6 h-6" />
+            </div>
+            <span className="text-dark text-xl font-bold tracking-tight">{APP_NAME}</span>
+          </Link>
+          <Link className="text-sm font-semibold text-text-dim hover:text-dark transition-colors" to="/signup">
             Sign Up
           </Link>
         </div>
-      </header>
 
-      <main className="flex flex-1 w-full max-w-[1440px] mx-auto p-4 lg:p-8">
-        <div className="flex flex-col lg:flex-row w-full gap-8 lg:gap-16 rounded-3xl overflow-hidden bg-surface-dark border border-surface-border glow-box relative">
+        <div className="w-full max-w-md">
+          <div className="mb-10">
+            <h2 className="text-3xl font-bold text-dark mb-3">Sign in</h2>
+            <p className="text-text-dim">Enter your details below to access your dashboard.</p>
+          </div>
 
-          {/* Left hero pane */}
-          <div className="lg:w-5/12 relative flex flex-col justify-between p-8 lg:p-12 overflow-hidden bg-gradient-to-br from-background-dark via-[#0d1620] to-primary/10">
-            <div
-              className="absolute top-0 left-0 w-full h-full opacity-20 pointer-events-none"
-              style={{ backgroundImage: 'radial-gradient(#00f3ff 1px, transparent 1px)', backgroundSize: '32px 32px' }}
-            />
-            <div className="relative z-10">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-bold uppercase tracking-wider mb-6">
-                <span className="w-2 h-2 rounded-full bg-primary animate-pulse shadow-[0_0_10px_#00f3ff]" />
-                Welcome Back
-              </div>
-              <h1 className="text-4xl lg:text-5xl font-black leading-tight tracking-tight mb-4 glow-text">
-                Return to your <span className="text-primary">Data Layer</span>
-              </h1>
-              <p className="text-text-dim text-lg mb-8 max-w-md">
-                Log in to manage your high-throughput applications and scale your infrastructure in seconds.
-              </p>
+          {/* Global error banner */}
+          {globalError && (
+            <div className="flex items-center gap-3 mb-8 p-4 rounded-2xl bg-red-50 border border-red-100 text-red-600 text-sm">
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <span className="font-medium">{globalError}</span>
             </div>
+          )}
 
-            <div className="relative w-full aspect-square max-w-[320px] mx-auto my-8 lg:my-0 flex items-center justify-center">
-              <div className="absolute inset-0 bg-primary/20 blur-[80px] rounded-full mix-blend-screen" />
-              <div className="relative w-48 h-48">
-                <img
-                  alt="Glowing abstract cyan cube"
-                  className="w-full h-full object-cover rounded-2xl shadow-[0_0_50px_rgba(0,243,255,0.4)] border border-primary/30"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuBlv9pECRYJ6C0gF0jNQ7Hths29Y03uQypJQ39EiKx5di-gCCi9WvjBiX0fimgsEo82gHnGZZqS-nZLnIrS1vK9FNfLRXgTHTZ4sVtvxYYMqjadmx12HZVxLeyRubmaR12j5q-pVaejhgpsg7rNtd9XKxBgUmcHqzQKheLxqkHqMyEoz1pBQO9cCsnNY6fSBkqYJSi9sVuBvk3j0Z6A6mHXlwCSh74YDFiUuXw5TwC2f-BJi2LB9zLx_Ef4ZiiUXFcueg1CiTRhILA"
-                  style={{ filter: 'hue-rotate(160deg) saturate(1.5) brightness(1.2)' }}
+          <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
+            
+            {/* Email */}
+            <div className="flex flex-col gap-2">
+              <label htmlFor="login-email" className="text-sm font-semibold text-dark ml-1">
+                Email Address
+              </label>
+              <div className="relative group">
+                <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-text-dim">
+                  <Mail className="w-5 h-5" />
+                </span>
+                <input
+                  id="login-email"
+                  className={`w-full bg-white border text-text-main text-base rounded-2xl pl-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.email ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
+                  placeholder="dev@company.com"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
                 />
               </div>
+              {fieldErrors.email && (
+                <p className="text-sm text-red-500 font-medium ml-1 mt-1">{fieldErrors.email}</p>
+              )}
             </div>
 
-            <div className="relative z-10 grid gap-4 mt-auto">
-              {[
-                { Icon: Zap, title: 'Ultra Low Latency', desc: 'Sub-millisecond reads/writes optimized for edge.' },
-                { Icon: Cloud, title: '99.999% Uptime', desc: 'Multi-zone availability with auto-failover.' },
-              ].map(({ Icon, title, desc }) => (
-                <div key={title} className="flex items-start gap-4 p-4 rounded-xl bg-background-dark/50 border border-surface-border backdrop-blur-sm group hover:border-primary/50 transition-colors">
-                  <div className="p-2 rounded-lg bg-primary/10 text-primary group-hover:bg-primary group-hover:text-black transition-colors">
-                    <Icon className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white">{title}</h3>
-                    <p className="text-sm text-text-dim">{desc}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Right form pane */}
-          <div className="lg:w-7/12 flex flex-col justify-center p-8 lg:p-12 bg-surface-dark">
-            <div className="max-w-md mx-auto w-full">
-              <div className="mb-8">
-                <h2 className="text-2xl font-bold text-white mb-2">Sign in to your account</h2>
-                <p className="text-text-dim">Enter your credentials to access your dashboard.</p>
+            {/* Password */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between ml-1 mr-1">
+                <label htmlFor="login-password" className="text-sm font-semibold text-dark">
+                  Password
+                </label>
+                <a href="#" className="text-sm text-primary hover:text-primary-hover font-semibold transition-colors">Forgot password?</a>
               </div>
-
-              <form className="flex flex-col gap-6">
-                {/* Email */}
-                <label className="flex flex-col gap-2">
-                  <span className="text-xs font-mono font-medium text-text-dim uppercase tracking-wider">Email Address</span>
-                  <div className="relative group">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-text-dim group-focus-within:text-primary transition-colors">
-                      <Mail className="w-5 h-5" />
-                    </span>
-                    <input
-                      className="w-full bg-background-dark border border-surface-border text-white text-sm rounded-lg focus:ring-primary focus:border-primary pl-10 p-3 placeholder-slate-600 transition-all focus:shadow-[0_0_15px_rgba(0,243,255,0.15)] outline-none"
-                      placeholder="dev@company.com"
-                      type="email"
-                    />
-                  </div>
-                </label>
-
-                {/* Password */}
-                <label className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-medium text-text-dim uppercase tracking-wider">Password</span>
-                    <a href="#" className="text-xs text-primary hover:underline transition-colors">Forgot password?</a>
-                  </div>
-                  <div className="relative group">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-text-dim group-focus-within:text-primary transition-colors">
-                      <Lock className="w-5 h-5" />
-                    </span>
-                    <input
-                      className="w-full bg-background-dark border border-surface-border text-white text-sm rounded-lg focus:ring-primary focus:border-primary pl-10 p-3 placeholder-slate-600 transition-all focus:shadow-[0_0_15px_rgba(0,243,255,0.15)] outline-none"
-                      placeholder="••••••••"
-                      type="password"
-                    />
-                  </div>
-                </label>
-
-                <div className="flex items-center gap-3">
-                  <input className="w-4 h-4 text-primary bg-background-dark border-surface-border rounded focus:ring-primary" id="remember" type="checkbox" />
-                  <label className="text-sm text-text-dim" htmlFor="remember">Remember me for 30 days</label>
-                </div>
-
-                <Button type="submit" variant="gradient" size="lg" className="w-full mt-2">
-                  Sign In
-                </Button>
-
-                <p className="text-center text-sm text-text-dim">
-                  Don&apos;t have an account?{' '}
-                  <Link className="text-white hover:text-primary font-medium transition-colors" to="/signup">Sign up</Link>
-                </p>
-              </form>
+              <div className="relative group">
+                <span className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-text-dim">
+                  <Lock className="w-5 h-5" />
+                </span>
+                <input
+                  id="login-password"
+                  className={`w-full bg-white border text-text-main text-base rounded-2xl pl-12 pr-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.password ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
+                  placeholder="••••••••"
+                  type={showPw ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label={showPw ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 pr-4 flex items-center text-text-dim hover:text-dark transition-colors"
+                  onClick={() => setShowPw(v => !v)}
+                >
+                  {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <p className="text-sm text-red-500 font-medium ml-1 mt-1">{fieldErrors.password}</p>
+              )}
             </div>
-          </div>
 
+            <button
+              id="login-submit"
+              type="submit"
+              className="w-full mt-4 bg-dark text-white rounded-full py-4 px-8 font-semibold text-lg flex items-center justify-center gap-2 hover:bg-dark/90 transition-colors disabled:opacity-70 disabled:cursor-not-allowed shadow-md"
+              disabled={loading}
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  Sign In <ArrowRight className="w-5 h-5" />
+                </>
+              )}
+            </button>
+
+            <p className="text-center text-text-dim mt-6">
+              Don&apos;t have an account?{' '}
+              <Link className="text-dark hover:text-primary font-bold transition-colors" to="/signup">Sign up</Link>
+            </p>
+          </form>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

@@ -70,7 +70,7 @@ export function DocsCodePanel({ activeLang, setActiveLang }: DocsCodePanelProps)
     content: (
       <Highlight theme={themes.nightOwl} code={goCodeString} language="go">
         {({ style, tokens, getLineProps, getTokenProps }) => (
-          <pre className="font-mono text-xs leading-5 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
+          <pre className="font-mono text-sm leading-6 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
             {tokens.map((line, i) => (
               <div key={i} {...getLineProps({ line })}>
                 {line.map((token, key) => (
@@ -85,7 +85,7 @@ export function DocsCodePanel({ activeLang, setActiveLang }: DocsCodePanelProps)
   }));
 
   return (
-    <aside className="hidden h-full xl:flex flex-col gap-6 w-[450px] sticky top-[65px] h-[calc(100vh-65px)] border-l border-border-dark bg-[#050505] p-6 overflow-y-auto">
+    <aside className="hidden h-full xl:flex flex-col gap-8 w-[420px] sticky top-[65px] h-[calc(100vh-65px)] bg-transparent pt-8 pb-8 pr-8 pl-4 overflow-y-auto">
       {/* Language tabs using shared component */}
       <TabbedCodeBlock
         tabs={codeTabs}
@@ -97,7 +97,7 @@ export function DocsCodePanel({ activeLang, setActiveLang }: DocsCodePanelProps)
       <CodeBlock filename="RESP Protocol" variant="terminal">
         <Highlight theme={themes.nightOwl} code={respCodeString} language="bash">
           {({ style, tokens, getLineProps, getTokenProps }) => (
-            <pre className="font-mono text-xs leading-5 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
+            <pre className="font-mono text-sm leading-6 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
               {tokens.map((line, i) => (
                 <div key={i} {...getLineProps({ line })}>
                   {line.map((token, key) => (

@@ -4,40 +4,43 @@ export default {
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
-  darkMode: "class",
+  darkMode: "class", /* Keeping class-based if we need it later, but using light theme by default now */
   theme: {
     extend: {
       colors: {
-        primary: "#06b6d4",
-        "primary-hover": "#0891b2",
-        "primary-dark": "#00dbe6",
-        "primary-light": "#80f9ff",
-        secondary: "#9d00ff",
-        "secondary-dark": "#5a189a",
-        "background-light": "#f8fcfc",
-        "background-dark": "#0a0a0a", 
-        "surface-dark": "#0f0f13",
-        "surface-dark-lighter": "#334155",
-        "surface-border": "#1e3a4a",
-        "border-dark": "#1e293b",
-        "text-muted": "#94a3b8",
-        "text-dim": "#94a3b8",
+        primary: {
+          DEFAULT: "var(--color-primary)",
+          hover: "var(--color-primary-hover)",
+        },
+        secondary: "var(--color-secondary)",
+        accent: "var(--color-accent)",
+        dark: "var(--color-dark)",
+        
+        background: {
+          DEFAULT: "var(--color-background-app)",
+          app: "var(--color-background-app)",
+        },
+        surface: {
+          DEFAULT: "var(--color-surface)",
+          dark: "var(--color-surface-dark)",
+          border: "var(--color-surface-border)",
+        },
+        text: {
+          main: "var(--color-text-main)",
+          dim: "var(--color-text-dim)",
+          inverse: "var(--color-text-inverse)",
+        }
       },
       fontFamily: {
-        display: ["Space Grotesk", "sans-serif"],
-        body: ["Noto Sans", "sans-serif"],
-        sans: ["Noto Sans", "sans-serif"],
-        mono: ["Courier New", "Courier", "monospace"],
+        display: ["Inter", "sans-serif"],
+        body: ["Inter", "sans-serif"],
+        sans: ["Inter", "sans-serif"],
+        mono: ["JetBrains Mono", "monospace"],
       },
-      backgroundImage: {
-        'grid-pattern': "linear-gradient(to right, #1e3a4a 1px, transparent 1px), linear-gradient(to bottom, #1e3a4a 1px, transparent 1px)",
-        'radial-glow': "radial-gradient(circle at center, rgba(0, 243, 255, 0.15) 0%, transparent 70%)",
-        'gradient-cyan-amethyst': "linear-gradient(135deg, #00f3ff 0%, #9d00ff 100%)",
-        'cyan-amethyst': "linear-gradient(135deg, #00f3ff 0%, #9d00ff 100%)",
-      },
-      perspective: {
-        '1000': '1000px',
-        '2000': '2000px',
+      borderRadius: {
+        '2xl': '1rem',
+        '3xl': '1.5rem',
+        '4xl': '2rem',
       }
     },
   },

@@ -1,8 +1,10 @@
 # .golangci.yml — golangci-lint configuration
-# Docs: https://golangci-lint.run/usage/configuration/
+# Docs: https://golangci-lint.run/docs/configuration/
 #
 # Used by: .github/workflows/ci.yml (golangci/golangci-lint-action)
 # Run locally: golangci-lint run ./...
+
+version: "2"
 
 linters:
   enable:

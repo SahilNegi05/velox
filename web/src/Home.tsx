@@ -1,32 +1,31 @@
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { HeroSection } from './components/home/HeroSection';
-import { TerminalSection } from './components/home/TerminalSection';
 import { FeaturesSection } from './components/home/FeaturesSection';
-import { CtaSection } from './components/home/CtaSection';
 
 export default function Home() {
   return (
-    <div className="relative flex h-auto min-h-screen w-full flex-col group/design-root">
-      {/* Background layers */}
-      <div className="absolute inset-0 bg-grid-pattern bg-[size:4rem_4rem] opacity-[0.03] pointer-events-none" />
-      <div className="absolute inset-0 bg-gradient-to-b from-background-dark/90 via-transparent to-background-dark pointer-events-none" />
-      <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-        <div className="absolute top-[-20%] left-[-50%] right-[-50%] h-[150%] wireframe-bg opacity-30" />
-        <div className="absolute top-0 left-1/4 -translate-x-1/2 w-[600px] h-[600px] bg-primary/10 rounded-full blur-[100px] mix-blend-screen animate-pulse" />
-        <div className="absolute top-20 right-1/4 translate-x-1/2 w-[500px] h-[500px] bg-secondary/10 rounded-full blur-[100px] mix-blend-screen animate-pulse delay-1000" />
+    <div className="relative flex min-h-screen w-full flex-col bg-background-app text-text-main font-sans overflow-hidden">
+      {/* Animated Mesh Gradient Background */}
+      <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden h-[1000px]">
+        {/* Blob 1: Lavender */}
+        <div className="absolute top-[10%] left-[20%] w-[600px] h-[600px] bg-primary/40 rounded-full blur-[100px] animate-blob mix-blend-multiply" />
+        
+        {/* Blob 2: Lime */}
+        <div className="absolute top-[20%] right-[20%] w-[500px] h-[500px] bg-accent/30 rounded-full blur-[100px] animate-blob animation-delay-2000 mix-blend-multiply" />
+        
+        {/* Blob 3: Lavender/Blue */}
+        <div className="absolute top-[40%] left-[40%] w-[700px] h-[700px] bg-primary/30 rounded-full blur-[120px] animate-blob animation-delay-4000 mix-blend-multiply" />
       </div>
-
-      <div className="flex h-full grow flex-col relative z-10">
+      
+      <div className="flex h-full grow flex-col relative z-10 max-w-6xl mx-auto w-full px-6">
         <Navbar />
-        <main className="flex-1 flex flex-col items-center relative">
+        <main className="flex-1 flex flex-col items-center relative w-full pb-20">
           <HeroSection />
-          <TerminalSection />
           <FeaturesSection />
-          <CtaSection />
         </main>
-        <Footer />
       </div>
+      <Footer />
     </div>
   );
 }

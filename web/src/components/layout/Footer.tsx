@@ -1,40 +1,24 @@
-import { Link } from 'react-router-dom';
-import { Code, Globe, MessageSquare } from 'lucide-react';
-import { Logo } from '../ui/Logo';
-import { APP_NAME, COPYRIGHT_YEAR } from '../../constants';
-
-const SOCIAL_LINKS = [
-  { icon: Code, href: '#', label: 'GitHub' },
-  { icon: Globe, href: '#', label: 'Website' },
-  { icon: MessageSquare, href: '#', label: 'Discord' },
-];
+import { APP_NAME } from '../../constants';
 
 export function Footer() {
   return (
-    <footer className="w-full border-t border-border-dark bg-background-dark py-12 px-4 z-10">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
-        <Link to="/" className="flex items-center gap-2 text-white opacity-50 hover:opacity-100 transition-opacity">
-          <div className="size-6">
-            <Logo />
-          </div>
-          <span className="font-bold">{APP_NAME}</span>
-        </Link>
+    <footer className="w-full border-t border-surface-border bg-white py-10 px-6 z-10 mt-auto">
+      <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
+        <div className="flex flex-col items-center md:items-start gap-2">
+          <span className="text-lg font-bold text-dark tracking-tight">
+            <span className="text-primary">{APP_NAME}</span>
+          </span>
+          <p className="text-text-dim text-[10px] font-mono uppercase tracking-wider">
+            © 2026 {APP_NAME}. High-Performance Go Cache.
+          </p>
+        </div>
 
-        <p className="text-slate-500 text-sm">
-          © {COPYRIGHT_YEAR} {APP_NAME} Inc. All rights reserved.
-        </p>
-
-        <div className="flex gap-6">
-          {SOCIAL_LINKS.map(({ icon: Icon, href, label }) => (
-            <a
-              key={label}
-              href={href}
-              aria-label={label}
-              className="text-slate-500 hover:text-white transition-colors"
-            >
-              <Icon className="w-5 h-5" />
-            </a>
-          ))}
+        <div className="flex flex-wrap justify-center gap-6">
+          <a href="#" className="text-xs font-semibold text-text-dim hover:text-dark transition-colors">Network Status</a>
+          <a href="#" className="text-xs font-semibold text-text-dim hover:text-dark transition-colors">Privacy Policy</a>
+          <a href="#" className="text-xs font-semibold text-text-dim hover:text-dark transition-colors">Service Terms</a>
+          <a href="#" className="text-xs font-semibold text-text-dim hover:text-dark transition-colors">Sustainability</a>
+          <a href="#" className="text-xs font-semibold text-text-dim hover:text-dark transition-colors">Global Regions</a>
         </div>
       </div>
     </footer>

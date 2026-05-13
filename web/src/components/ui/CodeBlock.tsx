@@ -14,20 +14,20 @@ export function CodeBlock({ filename, children, variant = 'file' }: Props) {
   };
 
   return (
-    <div className="rounded-xl border border-border-dark bg-background-dark overflow-hidden shadow-lg">
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border-dark bg-surface-dark">
-        <span className="text-xs font-mono text-text-muted">
+    <div className="rounded-2xl bg-dark overflow-hidden shadow-lg border border-white/10">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-white/5">
+        <span className="text-xs font-mono font-bold text-white/50 tracking-wider uppercase">
           {filename ?? (variant === 'terminal' ? 'Terminal' : 'main.go')}
         </span>
         <button
           onClick={handleCopy}
-          className="text-text-muted hover:text-white transition-colors"
+          className="text-white/50 hover:text-white transition-colors"
           aria-label="Copy code"
         >
           <Copy className="w-4 h-4" />
         </button>
       </div>
-      <div className="p-4 overflow-x-auto bg-[#0b1221]">
+      <div className="p-4 overflow-x-auto text-white/90">
         {children}
       </div>
     </div>

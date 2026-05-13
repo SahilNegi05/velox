@@ -9,10 +9,10 @@ export default function Docs() {
   const [activeLang, setActiveLang] = useState<CodeLanguage>('Go');
 
   return (
-    <div className="bg-background-dark font-display text-slate-100 min-h-screen">
+    <div className="bg-background-app font-sans text-text-main min-h-screen flex flex-col">
       <DocsHeader />
 
-      <div className="flex min-h-[calc(100vh-65px)] relative">
+      <div className="flex flex-1 relative max-w-[1600px] mx-auto w-full">
         <DocsSidebar />
         <DocsContent />
         <DocsCodePanel activeLang={activeLang} setActiveLang={setActiveLang} />
