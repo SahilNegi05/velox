@@ -6,29 +6,28 @@ import type { DocNavItem, DocSubNavItem, TableRow } from '../types';
 export const DOCS_VERSION = 'v1.2.0 (Stable)';
 
 export const DOCS_NAV_GENERAL: DocNavItem[] = [
-  { label: 'Introduction', href: '#', icon: BookOpen },
-  { label: 'Getting Started', href: '#', icon: Rocket },
-  { label: 'Authentication', href: '#', icon: Key },
+  { label: 'Introduction', href: '#intro', icon: BookOpen },
+  { label: 'Getting Started', href: '#getting-started', icon: Rocket },
+  { label: 'Authentication', href: '#auth', icon: Key },
 ];
 
 export const DOCS_NAV_IMPLEMENTATION: DocNavItem[] = [
-  { label: 'Go Client', href: '#', icon: Code },
+  { label: 'Go Client', href: '#go-client', icon: Code },
 ];
 
 export const GO_CLIENT_SUB_NAV: DocSubNavItem[] = [
   { label: 'Installation', href: '#install' },
-  { label: 'Connecting', href: '#connect', isActive: true },
-  { label: 'Basic Operations', href: '#basic-ops' },
-  { label: 'Pipelines', href: '#pipelines' },
+  { label: 'Connecting', href: '#connect' },
+  { label: 'Configuration', href: '#config' },
 ];
 
 export const DOCS_NAV_RESOURCES: DocNavItem[] = [
-  { label: 'Error Handling', href: '#', icon: Bug },
+  { label: 'Error Handling', href: '#error-handling', icon: Bug },
 ];
 
 export const CLI_NAV_ITEM: DocNavItem = {
   label: 'CLI Reference',
-  href: '#',
+  href: '#cli-reference',
   icon: Terminal,
 };
 

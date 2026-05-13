@@ -1,97 +1,116 @@
-import { ChevronRight, Info } from 'lucide-react';
 import { BREADCRUMB, CONFIG_TABLE_ROWS } from '../../constants/docs';
 import { CodeBlock } from '../ui/CodeBlock';
+import { DocPage } from './ui/DocPage';
+import { DocSection } from './ui/DocSection';
+import { DocText, DocInlineCode, DocLink } from './ui/DocText';
+import { DocCallout } from './ui/DocCallout';
+import { DocTable } from './ui/DocTable';
 
 export function DocsContent() {
   return (
-    <main className="flex-1 min-w-0 py-8 px-6 md:px-10 lg:px-12 xl:pr-12 bg-white border-r border-surface-border">
-      <div className="max-w-3xl mx-auto">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 text-xs text-text-dim mb-6 font-medium">
-          {BREADCRUMB.map((crumb, i) => (
-            <span key={crumb} className="flex items-center gap-2">
-              {i < BREADCRUMB.length - 1 ? (
-                <>
-                  <a className="hover:text-dark transition-colors" href="#">{crumb}</a>
-                  <ChevronRight className="w-3 h-3" />
-                </>
-              ) : (
-                <span className="text-dark font-semibold">{crumb}</span>
-              )}
-            </span>
-          ))}
-        </div>
+    <DocPage 
+      title="Documentation" 
+      breadcrumb={['Docs', 'Platform Overview']}
+      intro={
+        <>
+          Welcome to the official RedisCloud documentation. Here you will find everything you need to build, scale, and secure high-performance caching infrastructure.
+        </>
+      }
+    >
+      
+      {/* Introduction */}
+      <DocSection id="intro" title="Introduction">
+        <DocText>
+          RedisCloud is a high-performance, fully managed, distributed caching platform built for Go applications. It uses isolated multi-tenant architecture and provides 100% RESP compatibility.
+        </DocText>
+      </DocSection>
 
-        {/* Page header */}
-        <div className="mb-10">
-          <h1 className="text-3xl font-bold text-dark mb-4 tracking-tight">Go Client Implementation</h1>
-          <p className="text-base text-text-dim leading-relaxed">
-            Learn how to integrate our high-performance Redis service into your Go applications using the standard{' '}
-            <code className="bg-background-app border border-surface-border rounded px-1.5 py-0.5 text-sm text-primary font-mono font-medium">go-redis/v9</code>{' '}
-            library. This guide covers connection pooling, basic SET/GET operations, and pipeline usage.
-          </p>
-        </div>
+      {/* Getting Started */}
+      <DocSection id="getting-started" title="Getting Started">
+        <DocText>
+          To begin using the platform, you must first create an account and generate an API key. Once you have your credentials, you can spin up a cluster in any of our 140+ global edge locations.
+        </DocText>
+      </DocSection>
 
-        {/* Section 1: Installation */}
-        <section className="mb-10 scroll-mt-24" id="install">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex items-center justify-center size-6 rounded bg-primary/10 text-primary font-bold text-xs">1</div>
-            <h2 className="text-xl font-semibold text-dark">Installation</h2>
-          </div>
-          <p className="text-text-dim mb-4 text-base">First, install the Redis client for Go using <code className="text-dark bg-background-app border border-surface-border rounded px-1.5 py-0.5 text-sm font-mono">go get</code>. We recommend version 9 for context support.</p>
-          <CodeBlock variant="terminal">
-            <pre className="font-mono text-sm text-accent">go get github.com/redis/go-redis/v9</pre>
-          </CodeBlock>
-        </section>
+      {/* Authentication */}
+      <DocSection id="auth" title="Authentication">
+        <DocText>
+          All API requests must be authenticated via a Bearer token.
+        </DocText>
+        <CodeBlock variant="terminal">
+          <pre className="font-mono text-sm text-accent">curl -H "Authorization: Bearer YOUR_API_KEY" https://api.rediscloud.com/v1/clusters</pre>
+        </CodeBlock>
+        <DocCallout title="Keep your keys safe" type="warning">
+          Never commit your API keys to version control. Always use environment variables or a secure secret manager.
+        </DocCallout>
+      </DocSection>
 
-        {/* Section 2: Connecting */}
-        <section className="mb-10 scroll-mt-24" id="connect">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex items-center justify-center size-6 rounded bg-primary/10 text-primary font-bold text-xs">2</div>
-            <h2 className="text-xl font-semibold text-dark">Connecting to Redis</h2>
-          </div>
-          <p className="text-text-dim mb-4 text-base">
-            Initialize the client with your connection string. Find your URL in the{' '}
-            <a className="text-primary hover:text-primary-hover font-medium underline underline-offset-2 transition-colors" href="#">Console dashboard</a>.
-          </p>
+      {/* Separator to break up sections visually */}
+      <hr className="border-surface-border my-6" />
 
-          {/* TLS callout */}
-          <div className="my-6 p-4 rounded-xl bg-primary/5 border border-primary/20 flex gap-3">
-            <Info className="w-5 h-5 text-primary flex-shrink-0 mt-0.5" />
-            <div>
-              <h4 className="font-semibold text-dark text-sm mb-1">TLS Requirement</h4>
-              <p className="text-sm text-text-dim">Production clusters require TLS. Ensure your connection string starts with <code className="text-dark bg-white border border-surface-border rounded px-1.5 py-0.5 font-mono text-xs">rediss://</code>.</p>
-            </div>
-          </div>
-          <p className="text-text-dim mb-4 text-base">The <code className="text-dark bg-background-app border border-surface-border rounded px-1.5 py-0.5 text-sm font-mono">Options</code> struct allows you to configure connection pooling, timeouts, and retries.</p>
-        </section>
+      {/* Go Client */}
+      <DocSection id="go-client" title="Go Client Implementation">
+        <DocText>
+          Learn how to integrate our service into your Go applications using the standard <DocInlineCode>go-redis/v9</DocInlineCode> library. 
+        </DocText>
+      </DocSection>
 
-        {/* Config params table */}
-        <section className="mb-12">
-          <h3 className="text-lg font-semibold text-dark mb-4">Configuration Parameters</h3>
-          <div className="overflow-hidden rounded-xl border border-surface-border shadow-sm">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-background-app text-dark">
-                <tr>
-                  <th className="px-4 py-3 font-semibold border-b border-surface-border">Parameter</th>
-                  <th className="px-4 py-3 font-semibold border-b border-surface-border">Type</th>
-                  <th className="px-4 py-3 font-semibold border-b border-surface-border">Description</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-surface-border bg-white">
-                {CONFIG_TABLE_ROWS.map((row) => (
-                  <tr key={row.param} className="hover:bg-background-app/50 transition-colors">
-                    <td className="px-4 py-3 font-mono text-primary font-medium">{row.param}</td>
-                    <td className="px-4 py-3 text-text-dim font-mono text-xs">{row.type}</td>
-                    <td className="px-4 py-3 text-text-dim text-sm">{row.description}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <div className="h-12" />
-      </div>
-    </main>
+      {/* Installation */}
+      <DocSection id="install" step={1} title="Installation">
+        <DocText>
+          First, install the client using <DocInlineCode>go get</DocInlineCode>.
+        </DocText>
+        <CodeBlock variant="terminal">
+          <pre className="font-mono text-sm text-accent">go get github.com/redis/go-redis/v9</pre>
+        </CodeBlock>
+      </DocSection>
+
+      {/* Connecting */}
+      <DocSection id="connect" step={2} title="Connecting to the Cluster">
+        <DocText>
+          Initialize the client with your unique connection string. You can find your endpoint and credentials in the <DocLink href="/dashboard">Console Dashboard</DocLink>.
+        </DocText>
+        <DocCallout title="TLS Requirement" type="info">
+          All production clusters enforce TLS connections. Ensure your protocol starts with <DocInlineCode>rediss://</DocInlineCode>.
+        </DocCallout>
+      </DocSection>
+
+      {/* Configuration Table */}
+      <DocSection id="config" title="Configuration Parameters">
+        <DocTable 
+          columns={[
+            { key: 'param', label: 'Parameter' },
+            { key: 'type', label: 'Type' },
+            { key: 'desc', label: 'Description' }
+          ]}
+          data={CONFIG_TABLE_ROWS}
+          renderRow={(row) => (
+            <>
+              <td className="px-4 py-3 font-mono text-primary font-medium">{row.param}</td>
+              <td className="px-4 py-3 text-text-dim font-mono text-xs">{row.type}</td>
+              <td className="px-4 py-3 text-text-dim text-sm">{row.description}</td>
+            </>
+          )}
+        />
+      </DocSection>
+      
+      {/* Separator */}
+      <hr className="border-surface-border my-6" />
+
+      {/* CLI Reference */}
+      <DocSection id="cli-reference" title="CLI Reference">
+        <DocText>
+          You can interact with your clusters via our custom command-line interface. Use <DocInlineCode>rediscloud login</DocInlineCode> to authenticate your terminal session.
+        </DocText>
+      </DocSection>
+
+      {/* Error Handling */}
+      <DocSection id="error-handling" title="Error Handling">
+        <DocText>
+          Our platform uses standard HTTP status codes and RESP error prefixes (like <DocInlineCode>-ERR</DocInlineCode> and <DocInlineCode>-WRONGTYPE</DocInlineCode>) to indicate the success or failure of operations.
+        </DocText>
+      </DocSection>
+
+    </DocPage>
   );
 }
