@@ -8,12 +8,12 @@ export function HeroSection() {
     <section className="w-full pt-20 pb-32 flex flex-col lg:flex-row items-center gap-16">
       {/* Left Content */}
       <div className="flex-1 flex flex-col items-start text-left z-10">
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-primary/20 bg-white shadow-sm mb-8">
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-primary/20 bg-surface shadow-sm mb-8">
           <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-          <span className="text-xs font-mono text-dark font-bold uppercase tracking-widest">{HERO_BADGE_TEXT}</span>
+          <span className="text-xs font-mono text-text-main font-bold uppercase tracking-widest">{HERO_BADGE_TEXT}</span>
         </div>
 
-        <h1 className="text-5xl md:text-6xl lg:text-[70px] font-bold text-dark leading-[1.05] tracking-tight mb-6">
+        <h1 className="text-5xl md:text-6xl lg:text-[70px] font-bold text-text-main leading-[1.05] tracking-tight mb-6">
           Redis Performance.<br />
           Multi-Tenant<br />
           Isolation.
@@ -30,7 +30,7 @@ export function HeroSection() {
             </Button>
           </Link>
           <Link to="/docs">
-            <Button variant="outline" size="lg" className="rounded-full px-8 py-6 border-surface-border text-dark hover:bg-white bg-transparent shadow-sm">
+            <Button variant="outline" size="lg" className="rounded-full px-8 py-6 border-surface-border text-text-main hover:bg-surface bg-transparent shadow-sm">
               <Play className="w-4 h-4 mr-2 text-primary" /> View Documentation
             </Button>
           </Link>

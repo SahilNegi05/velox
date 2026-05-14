@@ -6,6 +6,8 @@ import {
   ChevronRight, Search, Bell, Settings, MessageSquare, BookOpen, Calendar
 } from 'lucide-react';
 import { APP_NAME } from '../constants';
+import { Logo } from '../components/ui/Logo';
+import { ThemeToggle } from '../components/ui/ThemeToggle';
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
@@ -17,9 +19,9 @@ export default function Dashboard() {
   };
 
   const quickStats = [
-    { label: 'Active Tenants',   value: '2', icon: LayoutDashboard, color: 'bg-primary text-dark', title: 'Active Instances' },
-    { label: 'Total Operations', value: '1.4M', icon: Activity,     color: 'bg-secondary text-dark', title: 'Total Operations' },
-    { label: 'Monthly Usage',    value: '45%', icon: CreditCard,    color: 'bg-accent text-dark', title: 'Usage Quota' },
+    { label: 'Active Instances',   value: '2', icon: Database, color: 'bg-primary text-white', title: 'Running Clusters' },
+    { label: 'Total Operations', value: '1.4M', icon: Activity,     color: 'bg-secondary text-dark', title: 'Cache Hits/Misses' },
+    { label: 'Memory Usage',    value: '450MB', icon: CreditCard,    color: 'bg-accent text-dark', title: 'Allocated RAM' },
   ];
 
   const sidebarLinks = [
@@ -39,10 +41,10 @@ export default function Dashboard() {
           {/* Logo */}
           <div className="p-8">
             <Link to="/" className="flex items-center gap-3">
-              <div className="text-dark">
-                <Database className="w-8 h-8" />
+              <div className="size-8 text-primary">
+                <Logo />
               </div>
-              <span className="text-dark text-2xl font-bold tracking-tight">{APP_NAME}</span>
+              <span className="text-text-main text-2xl font-bold tracking-tight">{APP_NAME}</span>
             </Link>
           </div>
 
@@ -54,8 +56,8 @@ export default function Dashboard() {
                 href="#"
                 className={`flex items-center gap-4 px-4 py-3 rounded-2xl transition-all ${
                   link.active 
-                    ? 'bg-surface shadow-sm font-semibold text-dark' 
-                    : 'text-text-dim hover:text-dark hover:bg-surface/50'
+                    ? 'bg-surface shadow-sm font-semibold text-text-main' 
+                    : 'text-text-dim hover:text-text-main hover:bg-surface/50'
                 }`}
               >
                 <link.icon className="w-5 h-5" />
@@ -69,7 +71,7 @@ export default function Dashboard() {
         <div className="p-8">
           <button
             onClick={handleLogout}
-            className="flex items-center gap-4 text-text-dim hover:text-dark font-medium transition-colors w-full"
+            className="flex items-center gap-4 text-text-dim hover:text-text-main font-medium transition-colors w-full"
           >
             <div className="p-2 bg-dark rounded-full text-white">
               <LogOut className="w-4 h-4 ml-0.5" />
@@ -96,10 +98,11 @@ export default function Dashboard() {
 
           {/* Profile & Notifications */}
           <div className="flex items-center gap-6 ml-auto">
-            <button className="text-text-dim hover:text-dark transition-colors">
+            <ThemeToggle />
+            <button className="text-text-dim hover:text-text-main transition-colors">
               <MessageSquare className="w-6 h-6" />
             </button>
-            <button className="relative text-text-dim hover:text-dark transition-colors">
+            <button className="relative text-text-dim hover:text-text-main transition-colors">
               <Bell className="w-6 h-6" />
               <span className="absolute top-0 right-0 w-2 h-2 bg-red-500 rounded-full border border-background-app"></span>
             </button>
@@ -109,7 +112,7 @@ export default function Dashboard() {
           </div>
         </header>
 
-        <h2 className="text-2xl font-bold text-dark mb-6">Overview</h2>
+        <h2 className="text-2xl font-bold text-text-main mb-6">Overview</h2>
 
         {/* Big Dark Hero Card */}
         <div className="card-dark p-8 md:p-12 mb-12 relative overflow-hidden flex flex-col lg:flex-row gap-8 lg:items-center justify-between">
@@ -118,7 +121,7 @@ export default function Dashboard() {
             <h1 className="text-4xl lg:text-5xl font-bold leading-tight mb-8">
               Your control plane is ready.
             </h1>
-            <button className="bg-white text-dark px-8 py-3 rounded-full font-semibold hover:bg-surface-border transition-colors inline-flex items-center gap-2">
+            <button className="bg-surface text-text-main px-8 py-3 rounded-full font-semibold hover:bg-surface-border transition-colors inline-flex items-center gap-2">
               SEE ALL <ChevronRight className="w-4 h-4" />
             </button>
           </div>
@@ -153,7 +156,7 @@ export default function Dashboard() {
           {/* Quick Actions / Statistics */}
           <div className="lg:col-span-2">
             <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-dark">Quick Actions</h3>
+              <h3 className="text-xl font-bold text-text-main">Quick Actions</h3>
             </div>
             
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
@@ -166,7 +169,7 @@ export default function Dashboard() {
                   <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
                     <stat.icon className="w-6 h-6" />
                   </div>
-                  <h4 className="text-3xl font-bold text-dark mb-1">{stat.value}</h4>
+                  <h4 className="text-3xl font-bold text-text-main mb-1">{stat.value}</h4>
                   <p className="text-text-dim text-sm">{stat.label}</p>
                 </div>
               ))}
@@ -175,8 +178,8 @@ export default function Dashboard() {
             {/* Recent Items List */}
             <div className="mt-12">
               <div className="flex justify-between items-center mb-6">
-                <h3 className="text-xl font-bold text-dark">My Instances</h3>
-                <a href="#" className="text-sm text-text-dim hover:text-dark">View all</a>
+                <h3 className="text-xl font-bold text-text-main">My Instances</h3>
+                <a href="#" className="text-sm text-text-dim hover:text-text-main">View all</a>
               </div>
               
               <div className="space-y-4">
@@ -186,17 +189,17 @@ export default function Dashboard() {
                 ].map((item, i) => (
                   <div key={i} className="flex items-center justify-between group cursor-pointer hover:bg-surface p-2 rounded-2xl transition-colors -mx-2">
                     <div className="flex items-center gap-4">
-                      <div className={`w-12 h-12 rounded-xl ${item.color} flex items-center justify-center text-dark shadow-sm`}>
+                      <div className={`w-12 h-12 rounded-xl ${item.color} flex items-center justify-center text-text-main shadow-sm`}>
                         <Database className="w-5 h-5" />
                       </div>
                       <div>
-                        <h4 className="font-bold text-dark">{item.name}</h4>
+                        <h4 className="font-bold text-text-main">{item.name}</h4>
                         <p className="text-sm text-text-dim">{item.region}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-8">
                       <span className="text-sm text-text-dim hidden sm:block">{item.date}</span>
-                      <button className="text-text-dim hover:text-dark">
+                      <button className="text-text-dim hover:text-text-main">
                         <div className="flex gap-1">
                           <span className="w-1 h-1 rounded-full bg-current"></span>
                           <span className="w-1 h-1 rounded-full bg-current"></span>
@@ -213,17 +216,17 @@ export default function Dashboard() {
           {/* Right Sidebar (System Status / Calendar) */}
           <div className="lg:col-span-1">
             <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-dark">System Status</h3>
+              <h3 className="text-xl font-bold text-text-main">System Status</h3>
               <div className="flex gap-2">
-                <button className="text-text-dim hover:text-dark">&lt;</button>
-                <button className="text-text-dim hover:text-dark">&gt;</button>
+                <button className="text-text-dim hover:text-text-main">&lt;</button>
+                <button className="text-text-dim hover:text-text-main">&gt;</button>
               </div>
             </div>
             
             <div className="card-soft p-6 mb-8">
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-3 h-3 rounded-full bg-green-500 animate-pulse"></div>
-                <span className="font-bold text-dark">All Systems Operational</span>
+                <span className="font-bold text-text-main">All Systems Operational</span>
               </div>
               <p className="text-sm text-text-dim leading-relaxed">
                 Cache instances in all regions are operating normally. 99.99% uptime this month.
@@ -231,8 +234,8 @@ export default function Dashboard() {
             </div>
 
             <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-dark">Upcoming Maintenance</h3>
-              <a href="#" className="text-sm text-text-dim hover:text-dark">View all</a>
+              <h3 className="text-xl font-bold text-text-main">Upcoming Maintenance</h3>
+              <a href="#" className="text-sm text-text-dim hover:text-text-main">View all</a>
             </div>
 
             <div className="card-soft p-4 flex items-center gap-4 cursor-pointer group hover:border-primary/50 transition-colors">
@@ -241,9 +244,9 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <p className="text-xs text-text-dim mb-1">10:00 - 12:30 (UTC)</p>
-                <h4 className="font-bold text-dark text-sm leading-tight">Database Engine Upgrade: US East</h4>
+                <h4 className="font-bold text-text-main text-sm leading-tight">Database Engine Upgrade: US East</h4>
               </div>
-              <ChevronRight className="w-5 h-5 text-text-dim group-hover:text-dark" />
+              <ChevronRight className="w-5 h-5 text-text-dim group-hover:text-text-main" />
             </div>
           </div>
 

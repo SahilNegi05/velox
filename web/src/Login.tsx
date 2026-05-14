@@ -84,7 +84,7 @@ export default function Login() {
             { Icon: Zap,   title: 'Ultra Low Latency', desc: 'Sub-millisecond reads/writes optimized for edge.' },
             { Icon: Cloud, title: '99.999% Uptime',    desc: 'Multi-zone availability with auto-failover.' },
           ].map(({ Icon, title, desc }) => (
-            <div key={title} className="flex items-start gap-5 p-5 rounded-3xl bg-white/5 border border-white/10 backdrop-blur-sm">
+            <div key={title} className="flex items-start gap-5 p-5 rounded-3xl bg-surface/5 border border-white/10 backdrop-blur-sm">
               <div className="p-3 rounded-2xl bg-primary/20 text-primary">
                 <Icon className="w-6 h-6" />
               </div>
@@ -103,19 +103,19 @@ export default function Login() {
         {/* Mobile Header (only visible on small screens) */}
         <div className="lg:hidden w-full max-w-md mb-12 flex justify-between items-center">
           <Link to="/" className="flex items-center gap-2">
-            <div className="text-dark">
+            <div className="text-text-main">
               <Database className="w-6 h-6" />
             </div>
-            <span className="text-dark text-xl font-bold tracking-tight">{APP_NAME}</span>
+            <span className="text-text-main text-xl font-bold tracking-tight">{APP_NAME}</span>
           </Link>
-          <Link className="text-sm font-semibold text-text-dim hover:text-dark transition-colors" to="/signup">
+          <Link className="text-sm font-semibold text-text-dim hover:text-text-main transition-colors" to="/signup">
             Sign Up
           </Link>
         </div>
 
         <div className="w-full max-w-md">
           <div className="mb-10">
-            <h2 className="text-3xl font-bold text-dark mb-3">Sign in</h2>
+            <h2 className="text-3xl font-bold text-text-main mb-3">Sign in</h2>
             <p className="text-text-dim">Enter your details below to access your dashboard.</p>
           </div>
 
@@ -131,7 +131,7 @@ export default function Login() {
             
             {/* Email */}
             <div className="flex flex-col gap-2">
-              <label htmlFor="login-email" className="text-sm font-semibold text-dark ml-1">
+              <label htmlFor="login-email" className="text-sm font-semibold text-text-main ml-1">
                 Email Address
               </label>
               <div className="relative group">
@@ -140,7 +140,7 @@ export default function Login() {
                 </span>
                 <input
                   id="login-email"
-                  className={`w-full bg-white border text-text-main text-base rounded-2xl pl-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.email ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
+                  className={`w-full bg-surface border text-text-main text-base rounded-2xl pl-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.email ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
                   placeholder="dev@company.com"
                   type="email"
                   autoComplete="email"
@@ -156,7 +156,7 @@ export default function Login() {
             {/* Password */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between ml-1 mr-1">
-                <label htmlFor="login-password" className="text-sm font-semibold text-dark">
+                <label htmlFor="login-password" className="text-sm font-semibold text-text-main">
                   Password
                 </label>
                 <a href="#" className="text-sm text-primary hover:text-primary-hover font-semibold transition-colors">Forgot password?</a>
@@ -167,7 +167,7 @@ export default function Login() {
                 </span>
                 <input
                   id="login-password"
-                  className={`w-full bg-white border text-text-main text-base rounded-2xl pl-12 pr-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.password ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
+                  className={`w-full bg-surface border text-text-main text-base rounded-2xl pl-12 pr-12 p-4 transition-all outline-none focus:ring-4 focus:ring-primary/20 ${fieldErrors.password ? 'border-red-300 focus:border-red-400' : 'border-surface-border focus:border-primary'}`}
                   placeholder="••••••••"
                   type={showPw ? 'text' : 'password'}
                   autoComplete="current-password"
@@ -177,7 +177,7 @@ export default function Login() {
                 <button
                   type="button"
                   aria-label={showPw ? 'Hide password' : 'Show password'}
-                  className="absolute inset-y-0 right-0 pr-4 flex items-center text-text-dim hover:text-dark transition-colors"
+                  className="absolute inset-y-0 right-0 pr-4 flex items-center text-text-dim hover:text-text-main transition-colors"
                   onClick={() => setShowPw(v => !v)}
                 >
                   {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -208,7 +208,7 @@ export default function Login() {
 
             <p className="text-center text-text-dim mt-6">
               Don&apos;t have an account?{' '}
-              <Link className="text-dark hover:text-primary font-bold transition-colors" to="/signup">Sign up</Link>
+              <Link className="text-text-main hover:text-primary font-bold transition-colors" to="/signup">Sign up</Link>
             </p>
           </form>
         </div>

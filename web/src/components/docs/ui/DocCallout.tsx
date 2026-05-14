@@ -26,7 +26,7 @@ export function DocCallout({ type = 'info', title, children }: DocCalloutProps) 
       <div>
         <h4 className={cn(
           "font-semibold text-sm mb-1",
-          isWarning ? "text-amber-800" : "text-dark"
+          isWarning ? "text-amber-800" : "text-text-main"
         )}>
           {title}
         </h4>

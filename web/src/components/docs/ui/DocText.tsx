@@ -6,7 +6,7 @@ export function DocText({ children }: { children: ReactNode }) {
 
 export function DocInlineCode({ children }: { children: ReactNode }) {
   return (
-    <code className="text-dark bg-background-app border border-surface-border rounded px-1.5 py-0.5 text-[13px] font-mono">
+    <code className="text-text-main bg-background-app border border-surface-border rounded px-1.5 py-0.5 text-[13px] font-mono">
       {children}
     </code>
   );

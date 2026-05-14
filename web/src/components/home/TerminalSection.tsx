@@ -83,7 +83,7 @@ export function TerminalSection() {
             <div className="flex items-center gap-2 pt-2">
               <span className="text-white/50">us-east-1:6379&gt;</span>
               <span className="text-white relative">
-                PING<span className="animate-pulse absolute -right-3 top-0 h-5 w-2 bg-white/50 block" />
+                PING<span className="animate-pulse absolute -right-3 top-0 h-5 w-2 bg-surface/50 block" />
               </span>
             </div>
           </div>

@@ -15,7 +15,7 @@ export function DocTable<T>({ columns, data, renderRow }: DocTableProps<T>) {
   return (
     <div className="overflow-hidden rounded-xl border border-surface-border shadow-sm my-4">
       <table className="w-full text-left text-sm">
-        <thead className="bg-background-app text-dark">
+        <thead className="bg-background-app text-text-main">
           <tr>
             {columns.map((col) => (
               <th key={col.key} className="px-4 py-3 font-semibold border-b border-surface-border">
@@ -24,7 +24,7 @@ export function DocTable<T>({ columns, data, renderRow }: DocTableProps<T>) {
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-surface-border bg-white">
+        <tbody className="divide-y divide-surface-border bg-surface">
           {data.map((row, i) => (
             <tr key={i} className="hover:bg-background-app/50 transition-colors">
               {renderRow(row)}

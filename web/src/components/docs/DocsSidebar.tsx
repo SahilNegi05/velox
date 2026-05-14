@@ -70,7 +70,7 @@ export function DocsSidebar() {
     return `group flex items-center gap-3 rounded-xl px-3 py-2 transition-colors font-medium ${
       isActive 
         ? 'bg-primary/10 text-primary shadow-sm border border-primary/20 font-bold' 
-        : 'text-text-dim hover:bg-white hover:text-dark border border-transparent'
+        : 'text-text-dim hover:bg-surface hover:text-text-main border border-transparent'
     }`;
   };
 
@@ -83,8 +83,8 @@ export function DocsSidebar() {
           <button 
             onClick={() => setIsVersionOpen(!isVersionOpen)}
             className={cn(
-              "flex w-full items-center justify-between rounded-xl border bg-white px-4 py-3 text-left text-sm font-bold transition-all shadow-sm",
-              isVersionOpen ? "border-primary text-primary" : "border-surface-border text-dark hover:border-primary"
+              "flex w-full items-center justify-between rounded-xl border bg-surface px-4 py-3 text-left text-sm font-bold transition-all shadow-sm",
+              isVersionOpen ? "border-primary text-primary" : "border-surface-border text-text-main hover:border-primary"
             )}
           >
             <span className="flex items-center gap-2">
@@ -96,7 +96,7 @@ export function DocsSidebar() {
 
           {/* Dropdown Menu */}
           {isVersionOpen && (
-            <div className="absolute top-full left-0 right-0 mt-2 p-1 bg-white border border-surface-border rounded-xl shadow-lg z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="absolute top-full left-0 right-0 mt-2 p-1 bg-surface border border-surface-border rounded-xl shadow-lg z-50 animate-in fade-in slide-in-from-top-2 duration-200">
               {VERSIONS.map((v) => (
                 <button
                   key={v.id}
@@ -104,7 +104,7 @@ export function DocsSidebar() {
                     setSelectedVersion(v);
                     setIsVersionOpen(false);
                   }}
-                  className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium rounded-lg hover:bg-background-app transition-colors text-dark"
+                  className="flex w-full items-center justify-between px-3 py-2 text-sm font-medium rounded-lg hover:bg-background-app transition-colors text-text-main"
                 >
                   <span className="flex items-center gap-2">
                     <span className={`size-2.5 rounded-full ${v.color}`} />
@@ -140,7 +140,7 @@ export function DocsSidebar() {
             {GO_CLIENT_SUB_NAV.map(({ label, href }) => {
               const isActive = activeSection === href.replace('#', '');
               return (
-                <a key={label} href={href} className={`block border-l-2 -ml-[17px] py-1.5 pl-4 text-sm transition-colors ${isActive ? 'border-primary text-primary font-bold' : 'border-transparent text-text-dim hover:border-text-dim hover:text-dark font-medium'}`}>
+                <a key={label} href={href} className={`block border-l-2 -ml-[17px] py-1.5 pl-4 text-sm transition-colors ${isActive ? 'border-primary text-primary font-bold' : 'border-transparent text-text-dim hover:border-text-dim hover:text-text-main font-medium'}`}>
                   {label}
                 </a>
               );

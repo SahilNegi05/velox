@@ -25,6 +25,17 @@
     --color-text-inverse: #FFFFFF;
   }
 
+  .dark {
+    --color-background-app: #0F101A;
+    --color-surface: #131422;
+    --color-surface-dark: #0A0A10;
+    --color-surface-border: rgba(255, 255, 255, 0.1);
+    
+    --color-text-main: #FFFFFF;
+    --color-text-dim: rgba(255, 255, 255, 0.6);
+    --color-text-inverse: #111827;
+  }
+
   body {
     font-family: "Inter", sans-serif;
     background-color: var(--color-background-app);

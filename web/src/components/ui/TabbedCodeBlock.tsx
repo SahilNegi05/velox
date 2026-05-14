@@ -30,7 +30,7 @@ export function TabbedCodeBlock({ tabs, activeTab: controlledTab, defaultTab, on
 
   return (
     <div className="flex flex-col h-full border border-surface-border rounded-3xl overflow-hidden shadow-2xl bg-dark">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-white/5 backdrop-blur-md">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-surface/5 backdrop-blur-md">
         <div className="flex gap-6">
           {tabs.map((tab) => (
             <button

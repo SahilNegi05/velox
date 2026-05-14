@@ -16,7 +16,7 @@ export function DocSection({ id, title, step, children }: DocSectionProps) {
             {step}
           </div>
         )}
-        <h2 className="text-xl font-semibold text-dark">{title}</h2>
+        <h2 className="text-xl font-semibold text-text-main">{title}</h2>
       </div>
       <div className="flex flex-col gap-4">
         {children}

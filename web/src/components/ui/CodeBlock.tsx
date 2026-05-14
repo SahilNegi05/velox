@@ -15,7 +15,7 @@ export function CodeBlock({ filename, children, variant = 'file' }: Props) {
 
   return (
     <div className="rounded-2xl bg-dark overflow-hidden shadow-lg border border-white/10">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-white/5">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-surface/5">
         <span className="text-xs font-mono font-bold text-white/50 tracking-wider uppercase">
           {filename ?? (variant === 'terminal' ? 'Terminal' : 'main.go')}
         </span>

@@ -8,10 +8,10 @@ export const COPYRIGHT_YEAR = '2024';
 
 // ─── Navigation ───────────────────────────────────────────────────────────────
 export const NAV_LINKS: NavItem[] = [
-  { label: 'Features', href: '#' },
+  { label: 'Features', href: '/features' },
   { label: 'Docs', href: '/docs' },
-  { label: 'Pricing', href: '#' },
-  { label: 'Blog', href: '#' },
+  { label: 'Pricing', href: '/pricing' },
+  { label: 'Blog', href: '/blog' },
 ];
 
 // ─── Hero Section ─────────────────────────────────────────────────────────────

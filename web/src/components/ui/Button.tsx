@@ -14,13 +14,13 @@ const BASE = 'inline-flex items-center justify-center font-bold rounded-lg trans
 
 const VARIANTS: Record<string, string> = {
   primary:
-    'bg-primary text-dark hover:bg-primary-hover',
+    'bg-primary text-text-main hover:bg-primary-hover',
   outline:
-    'border border-surface-border bg-transparent text-dark hover:bg-surface',
+    'border border-surface-border bg-transparent text-text-main hover:bg-surface',
   ghost:
     'text-primary hover:text-white',
   gradient:
-    'bg-primary text-dark hover:bg-primary-hover',
+    'bg-primary text-text-main hover:bg-primary-hover',
 };
 
 const SIZES: Record<string, string> = {
