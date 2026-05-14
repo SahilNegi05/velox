@@ -15,11 +15,12 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   };
 
   const navLinks = [
-    { label: 'Overview', path: '/dashboard' },
-    { label: 'Instances', path: '/dashboard/instances' },
-    { label: 'API Keys', path: '/dashboard/apikeys' },
-    { label: 'Metrics', path: '/dashboard/metrics' },
-    { label: 'Settings', path: '/dashboard/settings' },
+    { label: 'Overview',      path: '/dashboard' },
+    { label: 'Instances',     path: '/dashboard/instances' },
+    { label: 'API Keys',      path: '/dashboard/apikeys' },
+    { label: 'Metrics',       path: '/dashboard/metrics' },
+    { label: 'Cache Browser', path: '/dashboard/cache-browser' },
+    { label: 'Settings',      path: '/dashboard/settings' },
   ];
 
   return (

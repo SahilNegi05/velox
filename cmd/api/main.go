@@ -87,7 +87,7 @@ func main() {
 	// -------------------------------------------------------------------------
 	// Step 8: Build the HTTP server.
 	// -------------------------------------------------------------------------
-	apiServer := api.NewServer(pool, cfg.JWTSecret, mc, ms, sc, uc, wh)
+	apiServer := api.NewServer(pool, cfg.JWTSecret, mc, ms, sc, uc, wh, cfg.CacheAddr)
 
 	srv := &http.Server{
 		Addr:    cfg.APIAddr,

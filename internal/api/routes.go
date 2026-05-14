@@ -30,6 +30,7 @@ type Server struct {
 	tenants *handlers.TenantHandler
 	met     *handlers.MetricsHandler
 	bill    *handlers.BillingHandler
+	browser *handlers.CacheBrowserHandler
 
 	// Webhook is wired directly because it lives in the billing package and
 	// must NOT be behind the JWT auth middleware.
@@ -62,12 +63,14 @@ func NewServer(
 	sc *billing.StripeClient,
 	uc *billing.UsageCalculator,
 	wh *billing.WebhookHandler,
+	cacheAddr string,
 ) *Server {
 	s := &Server{
 		mux:     http.NewServeMux(),
 		auth:    handlers.NewAuthHandler(pool, jwtSecret),
 		tenants: handlers.NewTenantHandler(pool),
 		met:     handlers.NewMetricsHandler(mc, ms, pool),
+		browser: handlers.NewCacheBrowserHandler(pool, cacheAddr),
 		webhook: wh,
 	}
 
@@ -148,6 +151,12 @@ func (s *Server) registerRoutes() {
 	// -----------------------------------------------------------------------
 	s.mux.Handle("GET /api/v1/tenants/{id}/metrics", protected(s.met.GetMetrics))
 	s.mux.Handle("GET /api/v1/tenants/{id}/metrics/history", protected(s.met.GetMetricsHistory))
+
+	// -----------------------------------------------------------------------
+	// Cache Browser — JWT auth required; apikey param used for RESP auth
+	// -----------------------------------------------------------------------
+	s.mux.Handle("GET /api/v1/tenants/{id}/cache/keys", protected(s.browser.ListKeys))
+	s.mux.Handle("GET /api/v1/tenants/{id}/cache/keys/{key}", protected(s.browser.GetKey))
 
 	// -----------------------------------------------------------------------
 	// Billing — JWT auth required (except webhook)

@@ -302,6 +302,34 @@ func (c *Connection) executeCommand(cmd *Command) {
 		_ = c.writer.WriteInteger(int64(n))
 
 	// ------------------------------------------------------------------
+	// Key inspection commands
+	// ------------------------------------------------------------------
+	case "KEYS":
+		pattern := "*"
+		if len(cmd.Args) == 1 {
+			pattern = cmd.Args[0]
+		} else if len(cmd.Args) > 1 {
+			_ = c.writer.WriteError("ERR wrong number of arguments for 'KEYS' command")
+			return
+		}
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		keys := s.Keys(pattern)
+		_ = c.writer.WriteArray(keys)
+
+	case "DBSIZE":
+		s, err := c.getStore()
+		if err != nil {
+			_ = c.writer.WriteError("ERR " + err.Error())
+			return
+		}
+		keys := s.Keys("*")
+		_ = c.writer.WriteInteger(int64(len(keys)))
+
+	// ------------------------------------------------------------------
 	// Server info
 	// ------------------------------------------------------------------
 	case "COMMAND":

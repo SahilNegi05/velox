@@ -19,12 +19,28 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"ByteJar/internal/config"
 	"ByteJar/internal/database"
+	"ByteJar/internal/metrics"
 	"ByteJar/internal/protocol"
 	"ByteJar/internal/tenant"
 )
+
+// metricsAdapter bridges store.MetricsRecorder (RecordOperation op int)
+// to metrics.MetricsCollector (RecordOperation op OperationType).
+// The int constants in store/store.go mirror metrics.Op* in the same order.
+type metricsAdapter struct{ mc *metrics.MetricsCollector }
+
+func (a *metricsAdapter) RecordOperation(tenantID string, op int, d time.Duration, err error) {
+	a.mc.RecordOperation(tenantID, metrics.OperationType(op), d, err)
+}
+func (a *metricsAdapter) IncrHit(tenantID string)            { a.mc.IncrHit(tenantID) }
+func (a *metricsAdapter) IncrMiss(tenantID string)           { a.mc.IncrMiss(tenantID) }
+func (a *metricsAdapter) AddMemory(tenantID string, d int64) { a.mc.AddMemory(tenantID, d) }
+func (a *metricsAdapter) IncrKeys(tenantID string)           { a.mc.IncrKeys(tenantID) }
+func (a *metricsAdapter) DecrKeys(tenantID string)           { a.mc.DecrKeys(tenantID) }
 
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
@@ -51,17 +67,25 @@ func main() {
 	registry := tenant.NewTenantRegistry(pool)
 	tm := tenant.NewTenantManager(registry)
 
-	// Ensure the root snapshot directory exists if we're using it
+	// Wire the MetricsCollector so every tenant store records ops, latency,
+	// memory, and key counts that the dashboard can query via the API.
+	mc := metrics.NewMetricsCollector(nil)
+	tm.SetMetrics(&metricsAdapter{mc})
+
+	// Ensure snapshot dir exists before Warmup so stores can restore state.
 	if cfg.SnapshotDir != "" {
 		if err := os.MkdirAll(cfg.SnapshotDir, 0755); err != nil {
 			log.Fatalf("[server] could not create snapshot dir %s: %v", cfg.SnapshotDir, err)
 		}
-		// The manager isn't natively starting background loops for every dynamically
-		// created tenant in this simplified exercise, but in a full deployment,
-		// TenantManager.CreateTenant and loadTenant would kick off those goroutines.
 	}
 
-	log.Printf("[server] TenantManager ready — %d tenants pre-warmed", len(tm.ListTenants()))
+	// Pre-warm tenants AFTER SetMetrics so every store is instrumented.
+	tm.Warmup()
+
+	// Flush in-memory metrics to PostgreSQL every 30s so the API container
+	// can serve live stats without inter-process shared memory.
+	ms := metrics.NewMetricsStorage(pool, 30*time.Second)
+	go ms.FlushLoop(ctx, mc)
 
 	// -----------------------------------------------------------------------
 	// Step 5: Open TCP listener

@@ -202,6 +202,8 @@ export const tenantApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  deleteTenant: (id: string): Promise<void> =>
+    request(`/tenants/${id}`, { method: 'DELETE' }),
 };
 
 // ---------------------------------------------------------------------------
@@ -303,3 +305,45 @@ export const metricsApi = {
   },
 };
 
+
+// ─── Cache Browser Types ───────────────────────────────────────────────────
+
+export interface CacheKey {
+  key: string;
+  ttl_ms: number;
+  type: string;
+}
+
+export interface CacheKeyDetail extends CacheKey {
+  value: string;
+}
+
+export interface CacheKeysResponse {
+  tenant_id: string;
+  pattern: string;
+  count: number;
+  keys: CacheKey[];
+}
+
+// ─── Cache Browser API ─────────────────────────────────────────────────────
+
+export const cacheApi = {
+  listKeys: (
+    tenantId: string,
+    apiKey: string,
+    pattern = '*',
+    limit = 200,
+  ): Promise<CacheKeysResponse> => {
+    const params = new URLSearchParams({ apikey: apiKey, pattern, limit: String(limit) });
+    return request(`/tenants/${tenantId}/cache/keys?${params}`);
+  },
+
+  getKey: (
+    tenantId: string,
+    apiKey: string,
+    key: string,
+  ): Promise<CacheKeyDetail> => {
+    const params = new URLSearchParams({ apikey: apiKey });
+    return request(`/tenants/${tenantId}/cache/keys/${encodeURIComponent(key)}?${params}`);
+  },
+};

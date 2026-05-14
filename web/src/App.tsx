@@ -17,6 +17,7 @@ import Instances from './pages/dashboard/Instances';
 import ApiKeys from './pages/dashboard/ApiKeys';
 import Metrics from './pages/dashboard/Metrics';
 import Settings from './pages/dashboard/Settings';
+import { CacheBrowserPage } from './pages/dashboard/CacheBrowser';
 
 function App() {
   return (
@@ -73,6 +74,14 @@ function App() {
               element={
                 <ProtectedRoute>
                   <Settings />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/cache-browser"
+              element={
+                <ProtectedRoute>
+                  <CacheBrowserPage />
                 </ProtectedRoute>
               }
             />

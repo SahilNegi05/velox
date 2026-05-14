@@ -22,6 +22,13 @@ import (
 	"time"
 )
 
+// MetricsRecorder is the subset of *metrics.MetricsCollector needed by the
+// TenantManager to instrument tenant stores. Using an interface avoids an
+// import cycle (metrics → store → tenant).
+type MetricsRecorder interface {
+	store.MetricsRecorder
+}
+
 // ---------------------------------------------------------------------------
 // TenantManager
 // ---------------------------------------------------------------------------
@@ -33,25 +40,59 @@ type TenantManager struct {
 	tenants     map[string]*Tenant // tenantID -> *Tenant (in-memory cache)
 	registry    *TenantRegistry
 	snapshotDir string
+	metrics     MetricsRecorder // optional; nil = no instrumentation
 }
 
 // NewTenantManager constructs a TenantManager backed by the given registry.
 //
-//
 //	seed tm.tenants with the returned map so hot tenants are
 //	pre-warmed at startup (optional optimisation).
 func NewTenantManager(registry *TenantRegistry) *TenantManager {
-	tm := &TenantManager{
+	return &TenantManager{
 		tenants:  make(map[string]*Tenant),
 		registry: registry,
 	}
-	// Pre-warm the in-memory map from the registry at startup.
-	if all, err := registry.LoadAll(); err == nil {
-		tm.tenants = all
-	} else {
+}
+
+// SetMetrics attaches a MetricsRecorder to the TenantManager.
+// Must be called before Warmup() so stores get instrumented at pre-warm time.
+func (tm *TenantManager) SetMetrics(m MetricsRecorder) {
+	tm.metrics = m
+}
+
+// Warmup pre-warms all active tenants from the registry into memory.
+// Call this after SetMetrics so every store gets instrumented.
+func (tm *TenantManager) Warmup() {
+	all, err := tm.registry.LoadAll()
+	if err != nil {
 		log.Printf("[TenantManager] LoadAll warning: %v", err)
+		return
 	}
-	return tm
+	// LoadAll only fetches metadata — attach a fresh store + metrics to each.
+	for _, t := range all {
+		tm.attachStore(t)
+	}
+	tm.mu.Lock()
+	tm.tenants = all
+	tm.mu.Unlock()
+	log.Printf("[TenantManager] pre-warmed %d tenants", len(all))
+}
+
+// attachStore creates a fresh store for t, wires metrics, and restores a
+// snapshot if one exists. Shared by Warmup, loadTenant, and CreateTenant.
+func (tm *TenantManager) attachStore(t *Tenant) {
+	s := store.NewStore()
+	if tm.metrics != nil {
+		s.SetMetrics(t.ID, tm.metrics)
+	}
+	if tm.snapshotDir != "" {
+		snapshotPath := filepath.Join(tm.snapshotDir, t.ID)
+		s.SetSnapshotPath(snapshotPath)
+		if err := s.Load(snapshotPath); err != nil {
+			log.Printf("[TenantManager] no snapshot for %s: %v", t.ID, err)
+		}
+	}
+	t.Store = s
 }
 
 // ---------------------------------------------------------------------------
@@ -62,12 +103,10 @@ func NewTenantManager(registry *TenantRegistry) *TenantManager {
 // It uses double-checked locking: try a cheap read-lock first, upgrade to
 // write-lock only when the tenant must be loaded from the registry.
 //
-//
 //	release the lock and return immediately.
 //
 //
 //	On error return nil, err.
-//
 func (tm *TenantManager) GetTenant(id string) (*Tenant, error) {
 	// Step-4-1: Cheap read-lock path — return immediately if already loaded.
 	tm.mu.RLock()
@@ -97,7 +136,6 @@ func (tm *TenantManager) GetTenant(id string) (*Tenant, error) {
 
 // ListTenants returns a snapshot of all currently-loaded tenants.
 //
-//
 //	slice; release the lock; return the slice.
 //	Do NOT hold the lock while the caller iterates.
 func (tm *TenantManager) ListTenants() []*Tenant {
@@ -118,7 +156,6 @@ func (tm *TenantManager) ListTenants() []*Tenant {
 
 // CreateTenant provisions a new tenant with its own isolated store.
 //
-//
 //	Return ErrTenantAlreadyExists if it is.
 //
 //
@@ -129,7 +166,6 @@ func (tm *TenantManager) ListTenants() []*Tenant {
 //
 //
 //	Roll back (don't add to map) if Save returns an error.
-//
 func (tm *TenantManager) CreateTenant(userID, name string, plan *Plan) (*Tenant, error) {
 	// Step-4-1: Check registry — if a tenant row already exists for this userID, reject.
 	// (The in-memory map is keyed by generated tenant ID, not userID, so the
@@ -144,8 +180,11 @@ func (tm *TenantManager) CreateTenant(userID, name string, plan *Plan) (*Tenant,
 		return nil, err
 	}
 
-	// Step-4-3: Initialise a fresh isolated store.
+	// Step-4-3: Initialise a fresh isolated store (with metrics if configured).
 	s := store.NewStore()
+	if tm.metrics != nil {
+		s.SetMetrics(newKey, tm.metrics)
+	}
 
 	// Step-4-4: Build the Tenant value.
 	var quota *Quota
@@ -176,7 +215,6 @@ func (tm *TenantManager) CreateTenant(userID, name string, plan *Plan) (*Tenant,
 }
 
 // SuspendTenant transitions a tenant to StatusSuspended, blocking new ops.
-//
 func (tm *TenantManager) SuspendTenant(id, reason string) error {
 	// Step-4-1: Use GetTenant for lazy-loading — works even if tenant was evicted from map.
 	tenant, err := tm.GetTenant(id)
@@ -195,9 +233,7 @@ func (tm *TenantManager) SuspendTenant(id, reason string) error {
 // DeleteTenant permanently removes a tenant (soft-delete in DB, hard eviction
 // from memory and disk).
 //
-//
 //	os.RemoveAll(filepath.Join(snapshotDir, id))
-//
 func (tm *TenantManager) DeleteTenant(id string) error {
 	// Step-4-1: Use GetTenant for lazy-loading.
 	tenant, err := tm.GetTenant(id)
@@ -235,7 +271,6 @@ func (tm *TenantManager) DeleteTenant(id string) error {
 // with a fresh store.Store.  It does NOT add the result to tm.tenants —
 // callers are responsible for that under the appropriate lock.
 //
-//
 //	Propagate ErrTenantNotFound / other errors.
 //
 //
@@ -243,7 +278,6 @@ func (tm *TenantManager) DeleteTenant(id string) error {
 //
 //
 //	(store.Load); log a warning on failure but do not abort.
-//
 func (tm *TenantManager) loadTenant(id string) (*Tenant, error) {
 	// Step-4-1: Fetch metadata from the registry (the source of truth for tenants
 	// that are not currently in the in-memory map).
@@ -251,22 +285,13 @@ func (tm *TenantManager) loadTenant(id string) (*Tenant, error) {
 	if err != nil {
 		return nil, err // propagates ErrTenantNotFound
 	}
-	// Step-4-2: Attach a fresh store and configure its snapshot path.
-	tenant.Store = store.NewStore()
-	if tm.snapshotDir != "" {
-		snapshotPath := filepath.Join(tm.snapshotDir, id)
-		tenant.Store.SetSnapshotPath(snapshotPath)
-		// Step-4-3: Best-effort snapshot restore; warn but don't fail.
-		if err := tenant.Store.Load(snapshotPath); err != nil {
-			log.Printf("[loadTenant] no snapshot for %s (or load failed): %v", id, err)
-		}
-	}
+	// Step-4-2: Attach a fresh store (with metrics) and configure snapshot path.
+	tm.attachStore(tenant)
 	// Step-4-4: Return the fully-hydrated tenant.
 	return tenant, nil
 }
 
 // generateTenantID returns a globally unique tenant identifier.
-//
 //
 //	as hex or base64url.  Alternatively use a UUID library.
 //	Prefix with "t_" for readability (e.g. "t_a3f9...").
@@ -338,7 +363,6 @@ type Quota struct {
 }
 
 // Stats tracks real-time resource consumption.
-//
 //
 //	(atomic.Int64, atomic.Int32) so updates are lock-free.
 type Stats struct {
