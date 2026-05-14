@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 export function DocText({ children }: { children: ReactNode }) {
   return <p className="text-base leading-relaxed text-text-dim">{children}</p>;

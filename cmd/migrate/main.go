@@ -24,7 +24,20 @@ import (
 	"ByteJar/internal/database"
 )
 
-const migrationsDir = "internal/database/migrations"
+// migrationsDir returns the path to SQL migrations.
+// Defaults to /internal/database/migrations (path inside Docker container).
+// Override with MIGRATIONS_DIR env var for local development.
+func migrationsDir() string {
+	if v := os.Getenv("MIGRATIONS_DIR"); v != "" {
+		return v
+	}
+	// inside Docker the files are copied to /internal/database/migrations
+	// locally they live at internal/database/migrations (relative to repo root)
+	if _, err := os.Stat("/internal/database/migrations"); err == nil {
+		return "/internal/database/migrations"
+	}
+	return "internal/database/migrations"
+}
 
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
@@ -42,9 +55,10 @@ func main() {
 	log.Printf("Connected to database ✓")
 
 	// Collect and sort all .sql files.
-	entries, err := os.ReadDir(migrationsDir)
+	dir := migrationsDir()
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		log.Fatalf("cannot read migrations directory %q: %v", migrationsDir, err)
+		log.Fatalf("cannot read migrations directory %q: %v", dir, err)
 	}
 
 	var files []string
@@ -62,7 +76,7 @@ func main() {
 
 	applied := 0
 	for _, file := range files {
-		path := filepath.Join(migrationsDir, file)
+		path := filepath.Join(dir, file)
 
 		content, err := os.ReadFile(path)
 		if err != nil {

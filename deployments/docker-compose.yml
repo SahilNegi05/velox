@@ -1,61 +1,62 @@
-# docker-compose.yml — ByteJar local development stack
+# docker-compose.yml — Velox local development stack
 #
 # Usage:
-#   docker compose up              # start all services
-#   docker compose up --build      # rebuild images from source
-#   docker compose down -v         # stop & remove all volumes (clean slate)
-#   docker compose logs -f api     # tail a single service
+#   make docker-up        # start all services (builds if needed)
+#   make docker-down      # stop containers
+#   make docker-logs      # tail all logs
 #
-# Build contexts are always the repo root so Dockerfiles can COPY any source.
+# Database: Using Neon (cloud Postgres) — no local postgres container needed.
+# The DATABASE_URL is read from the .env file in the project root.
+#
+# To switch to a fully offline local DB, uncomment the 'postgres' block below
+# and replace env_file DATABASE_URL values with the local postgres URL.
 
 services:
-  # ── PostgreSQL ─────────────────────────────────────────────────────────────
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB:       bytejar
-      POSTGRES_USER:     bytejar
-      POSTGRES_PASSWORD: bytejar_dev
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bytejar -d bytejar"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
+  # ── PostgreSQL (commented out — using Neon cloud DB instead) ───────────────
+  # Uncomment below for a fully offline local setup.
+  #
+  # postgres:
+  #   image: postgres:16-alpine
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_DB:       velox
+  #     POSTGRES_USER:     velox
+  #     POSTGRES_PASSWORD: velox_dev
+  #   ports:
+  #     - "5432:5432"
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U velox -d velox"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10
+  #     start_period: 10s
 
   # ── Migration init-job ─────────────────────────────────────────────────────
-  # Runs once at startup to apply all SQL migrations.
-  # Other services depend on this via 'service_completed_successfully' so they
-  # never boot against an uninitialized schema.
+  # Runs once at startup to apply all SQL migrations against Neon.
   migrate:
     build:
-      context: ../..
+      context: ..
       dockerfile: deployments/docker/Dockerfile.api
     entrypoint: ["/bytejar-migrate"]
-    environment:
-      DATABASE_URL: postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"   # run once and exit cleanly
+    env_file:
+      - ../.env
+    restart: "no"
 
   # ── Cache / RESP server ────────────────────────────────────────────────────
   server:
     build:
-      context: ../..
+      context: ..
       dockerfile: deployments/docker/Dockerfile.server
     restart: unless-stopped
     ports:
       - "6380:6380"
+    env_file:
+      - ../.env
     environment:
-      DATABASE_URL: postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
-      SNAPSHOT_DIR:  /data
-      SERVER_ADDR:   ":6380"
+      SNAPSHOT_DIR: /data
+      SERVER_ADDR:  ":6380"
     volumes:
       - snapshots:/data
     depends_on:
@@ -69,20 +70,20 @@ services:
   # ── HTTP API ───────────────────────────────────────────────────────────────
   api:
     build:
-      context: ../..
+      context: ..
       dockerfile: deployments/docker/Dockerfile.api
     restart: unless-stopped
     ports:
       - "8080:8080"
+    env_file:
+      - ../.env
     environment:
-      DATABASE_URL:          postgres://bytejar:bytejar_dev@postgres:5432/bytejar?sslmode=disable
-      JWT_SECRET:            dev-secret-change-in-production-min-32!
-      API_ADDR:              ":8080"
+      API_ADDR: ":8080"
       # Stripe — override with real keys when testing webhooks locally.
-      # Use: stripe listen --forward-to localhost:8080/api/v1/billing/webhook
-      STRIPE_SECRET_KEY:     sk_test_placeholder
-      STRIPE_WEBHOOK_SECRET: whsec_placeholder
-      STRIPE_PRICE_PRO:      price_placeholder_pro
+      # stripe listen --forward-to localhost:8080/api/v1/billing/webhook
+      STRIPE_SECRET_KEY:       sk_test_placeholder
+      STRIPE_WEBHOOK_SECRET:   whsec_placeholder
+      STRIPE_PRICE_PRO:        price_placeholder_pro
       STRIPE_PRICE_ENTERPRISE: price_placeholder_enterprise
     depends_on:
       migrate:
@@ -95,7 +96,7 @@ services:
   # ── Web Dashboard ──────────────────────────────────────────────────────────
   web:
     build:
-      context: ../..
+      context: ..
       dockerfile: deployments/docker/Dockerfile.web
     restart: unless-stopped
     ports:
@@ -108,7 +109,7 @@ services:
           memory: "64M"
 
 volumes:
-  pgdata:
-    driver: local
+  # pgdata:     # uncomment if re-enabling local postgres
+  #   driver: local
   snapshots:
     driver: local

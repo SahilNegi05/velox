@@ -1,42 +1,35 @@
 # ─── Stage 1: Build the Vite/React app ────────────────────────────────────────
-# Pin to node:20-alpine for a small base and a stable LTS version.
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy lock files first for deterministic layer caching —
-# npm ci is only re-run when package.json / package-lock.json changes.
 COPY web/package.json web/package-lock.json ./
-
-# --frozen-lockfile: fail if lock is out of date (prevents surprise updates).
-# --ignore-scripts: skip postinstall hooks for a faster, safer install.
 RUN npm ci --frozen-lockfile --ignore-scripts
 
-# Restore scripts for the build step only (vite needs them).
 COPY web/ .
-
-# Production build: TypeScript compile → Vite bundle → /app/dist
 RUN npm run build
 
 # ─── Stage 2: Lightweight Nginx runtime ───────────────────────────────────────
-# nginx:alpine is ~25MB. We only need the static file server.
 FROM nginx:1.27-alpine
 
-# Remove the default server block; our custom one takes its place.
-RUN rm /etc/nginx/conf.d/default.conf
+# Remove the default configs — we supply our own.
+RUN rm /etc/nginx/conf.d/default.conf /etc/nginx/nginx.conf
 
-# Custom Nginx config optimised for a SPA:
-#   - gzip compression
-#   - try_files fallback for client-side routing
-#   - long-lived cache headers for hashed assets
+# Main nginx config: redirects all temp dirs to /tmp so the
+# container can run as a non-root user without permission errors.
+COPY deployments/docker/nginx.main.conf /etc/nginx/nginx.conf
+
+# Server block config: SPA fallback, gzip, cache headers.
 COPY deployments/docker/nginx.conf /etc/nginx/conf.d/default.conf
 
 # Copy the compiled React bundle.
 COPY --from=builder /app/dist /usr/share/nginx/html
 
+# Fix ownership so the nginx user can serve files.
+RUN chown -R nginx:nginx /usr/share/nginx/html
+
 EXPOSE 80
 
-# Healthcheck via the Nginx welcome page (/) — lightweight, no dependency.
 HEALTHCHECK \
     --interval=30s \
     --timeout=3s \
@@ -44,7 +37,7 @@ HEALTHCHECK \
     --retries=3 \
     CMD wget --quiet --tries=1 --spider http://localhost/ || exit 1
 
-# Run as a non-root user. nginx:alpine has the "nginx" user built in.
+# Run as non-root nginx user.
 USER nginx
 
 CMD ["nginx", "-g", "daemon off;"]

@@ -43,7 +43,7 @@ type Config struct {
 func Load() *Config {
 	return &Config{
 		// Default matches deployments/docker-compose.yml (Postgres on localhost:5432).
-		DatabaseURL:         getenv("DATABASE_URL", "postgres://bytejar:bytejar_dev@127.0.0.1:5432/bytejar?sslmode=disable"),
+		DatabaseURL:         getenv("DATABASE_URL", "postgresql://neondb_owner:npg_W7guV1IeYDsT@ep-solitary-surf-a1pilte1-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"),
 		ServerAddr:          getenv("SERVER_ADDR", ":6380"),
 		APIAddr:             getenv("API_ADDR", ":8080"),
 		SnapshotDir:         getenv("SNAPSHOT_DIR", "./data"),

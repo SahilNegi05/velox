@@ -26,7 +26,8 @@ export function CopyButton({
   className,
   iconClassName,
   size = 'sm',
-  side = 'top',
+  // side is accepted for API compatibility but not used in this component
+  side: _side = 'top',
   disabled = false,
 }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);

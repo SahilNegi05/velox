@@ -132,13 +132,14 @@ async function tryRefresh(): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 export class ApiClientError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public fieldErrors?: Record<string, string>
-  ) {
+  public status: number;
+  public fieldErrors?: Record<string, string>;
+
+  constructor(message: string, status: number, fieldErrors?: Record<string, string>) {
     super(message);
     this.name = 'ApiClientError';
+    this.status = status;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -202,3 +203,103 @@ export const tenantApi = {
       body: JSON.stringify(payload),
     }),
 };
+
+// ---------------------------------------------------------------------------
+// API Key endpoints
+// ---------------------------------------------------------------------------
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface ListApiKeysResponse {
+  api_keys: ApiKey[];
+  count: number;
+}
+
+export interface CreateApiKeyResponse {
+  id: string;
+  name: string;
+  key: string; // raw key — only shown once
+  prefix: string;
+  tenant_id: string;
+  message: string;
+}
+
+export const apiKeyApi = {
+  list: (tenantId: string): Promise<ListApiKeysResponse> =>
+    request(`/tenants/${tenantId}/api-keys`),
+
+  create: (tenantId: string, name: string): Promise<CreateApiKeyResponse> =>
+    request(`/tenants/${tenantId}/api-keys`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  revoke: (tenantId: string, keyId: string): Promise<void> =>
+    request(`/tenants/${tenantId}/api-keys/${keyId}`, { method: 'DELETE' }),
+};
+
+// ---------------------------------------------------------------------------
+// Metrics endpoints
+// ---------------------------------------------------------------------------
+
+export interface LiveMetrics {
+  total_ops: number;
+  get_ops: number;
+  set_ops: number;
+  del_ops: number;
+  error_ops: number;
+  hit_ratio: number;
+  p50_latency_us: number;
+  p95_latency_us: number;
+  p99_latency_us: number;
+  current_memory: number;
+  peak_memory: number;
+  current_keys: number;
+  peak_keys: number;
+  bytes_in: number;
+  bytes_out: number;
+}
+
+export interface MetricsHistoryRow {
+  bucket: string;
+  total_ops: number;
+  hit_ops: number;
+  miss_ops: number;
+  error_ops: number;
+  avg_latency_us: number;
+  p95_latency_us: number;
+  bytes_in: number;
+  bytes_out: number;
+}
+
+export interface MetricsHistoryResponse {
+  granularity: string;
+  rows: MetricsHistoryRow[];
+}
+
+export type Granularity = 'hourly' | 'daily' | 'weekly';
+
+export const metricsApi = {
+  getLive: (tenantId: string): Promise<LiveMetrics> =>
+    request(`/tenants/${tenantId}/metrics`),
+
+  getHistory: (
+    tenantId: string,
+    granularity: Granularity = 'hourly',
+    from?: string,
+    to?: string,
+  ): Promise<MetricsHistoryResponse> => {
+    const params = new URLSearchParams({ granularity });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return request(`/tenants/${tenantId}/metrics/history?${params}`);
+  },
+};
+
