@@ -9,6 +9,10 @@ import Features from './pages/Features';
 import Pricing from './pages/Pricing';
 import Blog from './pages/Blog';
 import Dashboard from './pages/Dashboard';
+import Instances from './pages/dashboard/Instances';
+import ApiKeys from './pages/dashboard/ApiKeys';
+import Metrics from './pages/dashboard/Metrics';
+import Settings from './pages/dashboard/Settings';
 
 function App() {
   return (
@@ -25,14 +29,11 @@ function App() {
           <Route path="/docs"   element={<Docs />} />
 
           {/* Protected routes */}
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/dashboard/instances" element={<ProtectedRoute><Instances /></ProtectedRoute>} />
+          <Route path="/dashboard/apikeys" element={<ProtectedRoute><ApiKeys /></ProtectedRoute>} />
+          <Route path="/dashboard/metrics" element={<ProtectedRoute><Metrics /></ProtectedRoute>} />
+          <Route path="/dashboard/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         </Routes>
       </Router>
     </AuthProvider>
