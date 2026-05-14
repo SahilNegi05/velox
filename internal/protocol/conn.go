@@ -21,6 +21,7 @@ package protocol
 import (
 	"ByteJar/internal/store"
 	"ByteJar/internal/tenant"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Connection holds per-client state for a single TCP connection.
@@ -37,15 +40,18 @@ type Connection struct {
 	writer   *Writer
 	tenantID string                // set after AUTH; empty means unauthenticated
 	manager  *tenant.TenantManager // Multi-tenant manager
+	pool     *pgxpool.Pool         // used to validate tenant API keys on AUTH
 }
 
 // NewConnection wraps a raw net.Conn with a Parser and Writer.
-func NewConnection(conn net.Conn, tm *tenant.TenantManager) *Connection {
+// pool must be non-nil for AUTH to resolve API keys from PostgreSQL.
+func NewConnection(conn net.Conn, tm *tenant.TenantManager, pool *pgxpool.Pool) *Connection {
 	return &Connection{
 		conn:    conn,
 		parser:  NewParser(conn),
 		writer:  NewWriter(conn),
 		manager: tm,
+		pool:    pool,
 	}
 }
 
@@ -117,10 +123,24 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'AUTH' command")
 			return
 		}
-		// TODO: validate password / tenant token against your store
-		// For now accept any non-empty token and store as tenantID
-
-		c.tenantID = cmd.Args[0]
+		raw := cmd.Args[0]
+		if c.pool == nil {
+			_ = c.writer.WriteError("ERR AUTH unavailable: database not configured")
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		id, err := tenant.ResolveTenantIDForAPIKey(ctx, c.pool, raw)
+		if err != nil {
+			if errors.Is(err, tenant.ErrInvalidCacheAPIKey) {
+				_ = c.writer.WriteError("WRONGPASS invalid username-password pair or user is disabled.")
+				return
+			}
+			log.Printf("AUTH database error from %s: %v", c.conn.RemoteAddr(), err)
+			_ = c.writer.WriteError("ERR AUTH failed due to an internal error")
+			return
+		}
+		c.tenantID = id
 		_ = c.writer.WriteSimpleString("OK")
 
 	case "QUIT":

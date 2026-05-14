@@ -6,8 +6,8 @@
 //	go run ./cmd/migrate/main.go
 //	# or after: go build -o bin/migrate ./cmd/migrate && ./bin/migrate
 //
-// DATABASE_URL is read from the environment (or falls back to the default
-// in config.Load). Set it before running:
+// DATABASE_URL is read from the environment (see `internal/config/config.go`;
+// the default matches `deployments/docker-compose.yml` for local Postgres).
 //
 //	export DATABASE_URL="postgresql://user:pass@host/db?sslmode=require"
 package main

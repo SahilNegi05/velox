@@ -84,6 +84,12 @@ async function request<T>(
     }
     // Refresh failed — clear tokens so UI falls back to login.
     TokenStore.clearTokens();
+    
+    // Notify the AuthContext to clear the React state
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('auth:unauthorized'));
+    }
+
     throw new ApiClientError('Session expired. Please log in again.', 401);
   }
 
@@ -169,4 +175,34 @@ export const authApi = {
     }
     TokenStore.clearTokens();
   },
+};
+
+// ---------------------------------------------------------------------------
+// Tenant endpoints
+// ---------------------------------------------------------------------------
+
+export interface Tenant {
+  id: string;
+  name: string;
+  status: string;
+  created_at: string;
+}
+
+export interface ListTenantsResponse {
+  tenants: Tenant[];
+  count: number;
+}
+
+export interface CreateTenantPayload {
+  name: string;
+  plan: 'free' | 'pro' | 'enterprise';
+}
+
+export const tenantApi = {
+  listTenants: (): Promise<ListTenantsResponse> => request('/tenants'),
+  createTenant: (payload: CreateTenantPayload): Promise<Tenant> => 
+    request('/tenants', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
 };

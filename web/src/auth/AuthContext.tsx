@@ -39,24 +39,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // On mount: if tokens exist, consider the user authenticated.
-  // A real implementation would validate the token or hit /me.
+  // On mount: if tokens exist, validate expiration and decode.
   useEffect(() => {
     const access = TokenStore.getAccess();
     if (access) {
       try {
-        // Decode the JWT payload to get the email (no signature verification needed client-side).
         const [, payloadB64] = access.split('.');
         const payload = JSON.parse(atob(payloadB64));
-        if (payload?.email) {
+        
+        // Check if token is expired
+        const isExpired = payload.exp && payload.exp * 1000 < Date.now();
+        
+        if (isExpired) {
+          TokenStore.clearTokens();
+          setUser(null);
+        } else if (payload?.email) {
           setUser({ email: payload.email });
         }
       } catch {
-        // Malformed token — clear it.
         TokenStore.clearTokens();
+        setUser(null);
       }
     }
     setIsLoading(false);
+
+    // Global listener for 401 Unauthorized from any API call
+    const handleUnauthorized = () => {
+      setUser(null);
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
   }, []);
 
   const login = useCallback(async (payload: LoginPayload) => {

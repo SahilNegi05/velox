@@ -51,7 +51,7 @@ Ensure you have the `sqlc` CLI tool installed. The pgx driver is already in `go.
 go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 ```
 
-Ensure your `DATABASE_URL` is set in your environment (or let `internal/config/config.go` use the default).
+Ensure your `DATABASE_URL` is set in your environment (or use the local default in `internal/config/config.go`, which matches `deployments/docker-compose.yml`).
 
 ```bash
 export DATABASE_URL="postgresql://user:pass@host/db?sslmode=require"

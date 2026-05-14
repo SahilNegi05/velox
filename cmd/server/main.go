@@ -6,7 +6,7 @@
 //     tenants from PostgreSQL into memory and initializes their isolated stores.
 //  3. Open a TCP listener on the configured server address (default :6380).
 //  4. Accept client connections in a loop, handing each off to a goroutine
-//     with protocol.NewConnection(conn, tm).Handle().
+//     with protocol.NewConnection(conn, tm, pool).Handle().
 //  5. Listen for SIGTERM/SIGINT to trigger a graceful shutdown, closing
 //     the listener and allowing in-flight requests to drain.
 package main
@@ -100,7 +100,7 @@ func main() {
 			}
 
 			// Pass `tm` so the parser can select the proper tenant store after AUTH
-			go protocol.NewConnection(conn, tm).Handle()
+			go protocol.NewConnection(conn, tm, pool).Handle()
 		}
 	}()
 

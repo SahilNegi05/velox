@@ -624,7 +624,7 @@ var apiKeyCreateCmd = &cobra.Command{
 
 		// Bold red warning — the key is shown exactly once.
 		warn := color.New(color.Bold, color.FgRed)
-		warn.Println("\n⚠️  IMPORTANT: Copy this key now. It will NOT be shown again.\n")
+		warn.Println("\n⚠️  IMPORTANT: Copy this key now. It will NOT be shown again.")
 
 		boldGreen := color.New(color.Bold, color.FgGreen)
 		boldGreen.Printf("API Key: %s\n\n", str(out["key"]))
