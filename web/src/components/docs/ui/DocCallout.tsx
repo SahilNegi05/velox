@@ -10,30 +10,36 @@ interface DocCalloutProps {
 
 export function DocCallout({ type = 'info', title, children }: DocCalloutProps) {
   const isWarning = type === 'warning';
-  
+
   return (
-    <div className={cn(
-      "p-4 rounded-xl border flex gap-3 my-2",
-      isWarning ? "bg-amber-50 border-amber-200" : "bg-primary/5 border-primary/20"
-    )}>
-      <div className="flex-shrink-0 mt-0.5">
+    <div
+      className={cn(
+        'my-2 flex gap-3 rounded-xl border p-4',
+        isWarning ? 'border-amber-200 bg-amber-50' : 'bg-primary/5 border-primary/20'
+      )}
+    >
+      <div className="mt-0.5 flex-shrink-0">
         {isWarning ? (
-          <AlertTriangle className="w-5 h-5 text-amber-500" />
+          <AlertTriangle className="h-5 w-5 text-amber-500" />
         ) : (
-          <Info className="w-5 h-5 text-primary" />
+          <Info className="h-5 w-5 text-primary" />
         )}
       </div>
       <div>
-        <h4 className={cn(
-          "font-semibold text-sm mb-1",
-          isWarning ? "text-amber-800" : "text-text-main"
-        )}>
+        <h4
+          className={cn(
+            'mb-1 text-sm font-semibold',
+            isWarning ? 'text-amber-800' : 'text-text-main'
+          )}
+        >
           {title}
         </h4>
-        <div className={cn(
-          "text-sm leading-relaxed",
-          isWarning ? "text-amber-700/80" : "text-text-dim"
-        )}>
+        <div
+          className={cn(
+            'text-sm leading-relaxed',
+            isWarning ? 'text-amber-700/80' : 'text-text-dim'
+          )}
+        >
           {children}
         </div>
       </div>

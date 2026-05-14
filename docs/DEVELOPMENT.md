@@ -1,30 +1,112 @@
-# ByteJar — Developer guide
+# ByteJar — User & operator guide
 
-This guide covers local development setup, how authentication works across the HTTP API and the RESP cache server, and a complete end-to-end walkthrough you can run with `curl` and `redis-cli`.
+This document is split in two: **what hosted customers receive** (no infrastructure on your side), and **how to run the open-source stack locally** (contributors & self-hosters only).
 
-For database internals and migrations workflow, see [DATABASE.md](../DATABASE.md).
+For database schema and migrations internals, see [DATABASE.md](./DATABASE.md).
 
 ---
 
 ## Introduction
 
-**ByteJar** is a multi-tenant cache platform written in Go:
+**ByteJar** is a managed, multi-tenant cache platform:
 
-- **Cache server** (`cmd/server`): speaks the Redis wire protocol ([RESP](https://redis.io/docs/reference/protocol-spec/)) on TCP (default `:6380`). Clients use `redis-cli` or any Redis client library.
-- **HTTP API** (`cmd/api`): signup/login, JWT-protected tenant and API-key management, metrics, and optional Stripe billing.
-- **PostgreSQL**: users, tenants, API keys (hashed), refresh tokens, plans, metrics snapshots, and billing-related tables.
-
-Tenants are isolated in memory: after you authenticate to the cache with a **tenant API key**, all `SET`/`GET`/… commands apply to that tenant’s store only.
+- **Hosted product:** We operate the RESP cache fleet, REST API, durable storage, backups, and control plane. You get a **web console**, **per-deployment isolation**, **API keys**, metrics, and (depending on plan) billing. You connect from your applications with normal Redis clients—**not** with Docker Compose or our repository unless you explicitly self-host.
+- **Technical shape:** Each deployment (tenant) has an isolated in-memory store. The cache speaks [RESP](https://redis.io/docs/reference/protocol-spec/) on TCP. The HTTP API handles users, tenants, keys, and metrics.
 
 ---
 
-## Getting started
+## Using ByteJar (hosted service)
+
+### What you receive
+
+| You get | You do **not** run |
+|--------|---------------------|
+| Web console (signup, deployments, API keys, metrics) | PostgreSQL, migrations, or `go run` |
+| A **cache hostname and port** for your organization | Docker Compose from our repo |
+| **REST API** base URL (public or private to your org) | Our database backups or cache nodes |
+| **Deployment API keys** (`bjar_…`) for `AUTH` on the cache | Infrastructure patching |
+
+### Getting started (customer)
+
+1. **Create an account** (or accept an invite from your admin).
+2. **Create a cache deployment** in the console (name + plan)—this is your isolated environment.
+3. **Copy connection details**: cache **host** and **port** from the console or your onboarding email (your org may use a custom domain).
+4. **Create an API key** for that deployment in the console. Save it immediately; the full secret is shown **once**.
+5. **Connect from your app**: point your Redis client at that host/port, then `AUTH` with the API key (many clients use a “password” field).
+
+Sanity check with `redis-cli` (replace placeholders):
+
+```bash
+redis-cli -h YOUR_CACHE_HOST -p YOUR_PORT
+AUTH bjar_your_key_here
+PING
+```
+
+### Authentication (hosted)
+
+**REST API — JWT**
+
+- `POST /api/v1/auth/signup` or `POST /api/v1/auth/login` returns `access_token`, `refresh_token`, and `expires_in`.
+- Protected routes: `Authorization: Bearer <access_token>`.
+- `POST /api/v1/auth/refresh` with `{ "refresh_token": "..." }` rotates the session.
+
+**Cache — deployment API key**
+
+- The cache does **not** accept your user JWT.
+- After `AUTH` with a valid `bjar_…` key, commands apply only to that deployment’s data.
+- Invalid keys: `WRONGPASS invalid username-password pair or user is disabled.`
+
+### End-to-end (hosted, via console)
+
+The path most teams use is entirely in the **console**: sign in → create deployment → create API key → configure the key in your app or `redis-cli` as above. No `curl` or repository access is required.
+
+### End-to-end (optional — REST automation)
+
+If you script tenant or key creation, set `BYTEJAR_API` to your organization’s public API base URL (not `localhost` unless you are developing the product itself):
+
+```bash
+export BYTEJAR_API="https://api.your-organization.com"
+export BYTEJAR_CACHE_HOST="cache.your-organization.com"
+export BYTEJAR_CACHE_PORT="6380"
+
+curl -sS -X POST "$BYTEJAR_API/api/v1/auth/signup" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Dev User","email":"dev@example.com","password":"hunter2hunter2"}' | tee /tmp/bj-signup.json
+
+export ACCESS_TOKEN="$(jq -r .access_token /tmp/bj-signup.json)"
+
+curl -sS -X POST "$BYTEJAR_API/api/v1/tenants" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"My App","plan":"free"}' | tee /tmp/bj-tenant.json
+
+export TENANT_ID="$(jq -r .id /tmp/bj-tenant.json)"
+
+curl -sS -X POST "$BYTEJAR_API/api/v1/tenants/$TENANT_ID/api-keys" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"automation"}' | tee /tmp/bj-apikey.json
+
+export CACHE_API_KEY="$(jq -r .key /tmp/bj-apikey.json)"
+
+redis-cli -h "$BYTEJAR_CACHE_HOST" -p "$BYTEJAR_CACHE_PORT" <<EOF
+AUTH $CACHE_API_KEY
+SET demo:hello "world"
+GET demo:hello
+EOF
+```
+
+---
+
+## Appendix: Local development (open-source / self-host)
+
+Use this section only if you **clone the repository** to contribute or to run ByteJar yourself. **Hosted customers can ignore everything below.**
 
 ### Prerequisites
 
 - **Go** 1.24+ (see `go.mod`).
-- **PostgreSQL** 14+ (the repo targets 16; `deployments/docker-compose.yml` uses 16-alpine).
-- Optional: **Docker** with Compose v2, **redis-cli**, and **curl**.
+- **PostgreSQL** 14+ (Compose examples use 16-alpine).
+- Optional: **Docker** with Compose v2, **redis-cli**, **curl**.
 
 ### Option A — Docker Compose (full stack)
 
@@ -35,160 +117,41 @@ cd deployments
 docker compose up --build
 ```
 
-This starts Postgres, runs migrations once (`migrate` service), then the cache server (`:6380`), API (`:8080`), and web UI (`:3000`). Database URL and JWT secret are already set inside Compose.
+This starts Postgres, runs migrations once, then the cache server (`:6380`), API (`:8080`), and web UI (`:3000`).
 
-- API base URL: `http://localhost:8080`
-- Cache: `redis-cli -p 6380`
+### Option B — Native Go on the host
 
-### Option B — Native Go (API + server on the host)
+1. Start PostgreSQL (e.g. `docker compose up -d postgres` from `deployments/`).
+2. Set `DATABASE_URL` and `JWT_SECRET` (32+ characters). Defaults in `internal/config/config.go` match local Compose (`bytejar` / `bytejar_dev` / `bytejar` DB).
+3. From the **repository root**: `go run ./cmd/migrate/main.go`
+4. Run `go run ./cmd/api/main.go` and `go run ./cmd/server/main.go` in separate terminals.
+5. `curl -s http://localhost:8080/healthz`
 
-**1. Start PostgreSQL** with database `bytejar`, user `bytejar`, password `bytejar_dev`, listening on `localhost:5432` (matches the default DSN below). The quickest way is still Compose with only Postgres:
+### Local end-to-end (localhost)
 
-```bash
-cd deployments
-docker compose up -d postgres
-```
-
-Wait until `pg_isready` succeeds (Compose healthcheck handles this).
-
-**2. Environment variables**
-
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `DATABASE_URL` | Recommended | PostgreSQL DSN. Default in code matches local Compose: `postgres://bytejar:bytejar_dev@127.0.0.1:5432/bytejar?sslmode=disable` |
-| `JWT_SECRET` | Yes for API | HMAC secret for access tokens; **minimum 32 characters** |
-| `API_ADDR` | No | HTTP listen address (default `:8080`) |
-| `SERVER_ADDR` | No | RESP server listen address (default `:6380`) |
-| `SNAPSHOT_DIR` | No | Snapshot directory for the cache server (default `./data`) |
-| `STRIPE_*` | No | Only if you exercise billing routes |
-
-Example for a local shell:
-
-```bash
-export DATABASE_URL="postgres://bytejar:bytejar_dev@127.0.0.1:5432/bytejar?sslmode=disable"
-export JWT_SECRET="dev-secret-change-in-production-min-32-chars!!"
-```
-
-**3. Apply database migrations**
-
-From the **repository root** (required so `internal/database/migrations` resolves):
-
-```bash
-make migrate
-# equivalent:
-go run ./cmd/migrate/main.go
-```
-
-**4. Run the HTTP API and cache server** (two terminals):
-
-```bash
-make run-api
-```
-
-```bash
-make run-server
-```
-
-**5. Health checks**
-
-```bash
-curl -s http://localhost:8080/healthz
-curl -s http://localhost:8080/readyz
-```
-
----
-
-## Authentication
-
-ByteJar uses **two different credential types** depending on which surface you call.
-
-### 1. HTTP API — users and JWTs
-
-- **Signup:** `POST /api/v1/auth/signup` with JSON `{ "name", "email", "password" }`. Password must be at least **12** characters. Response includes `access_token`, `refresh_token`, and `expires_in` (seconds).
-- **Login:** `POST /api/v1/auth/login` with `{ "email", "password" }` — same token shape.
-- **Refresh:** `POST /api/v1/auth/refresh` with `{ "refresh_token" }` — rotates the refresh token.
-- **Logout:** `POST /api/v1/auth/logout` with optional `{ "refresh_token" }` — revokes that refresh session (best-effort).
-
-Protected routes expect:
-
-```http
-Authorization: Bearer <access_token>
-```
-
-If the header is missing or the JWT is invalid/expired, the API returns `401` with JSON `{"error":"invalid or expired token"}`.
-
-JWTs are short-lived (15 minutes in the current handler implementation). Use the refresh endpoint or log in again for long sessions.
-
-### 2. RESP cache server — tenant API keys
-
-The cache server does **not** accept your user JWT. Instead:
-
-1. Create a **tenant** via the API (`POST /api/v1/tenants`).
-2. Create an **API key** for that tenant (`POST /api/v1/tenants/{id}/api-keys`).
-3. The response returns a **raw key once** (prefix `bjar_`). Only a SHA-256 hash is stored in PostgreSQL.
-
-Connect with `redis-cli` (or any client), then:
-
-```text
-AUTH bjar_<hex...>
-```
-
-On success the server responds `OK` and binds the connection to that key’s **tenant ID** (internal `t_…` id). All subsequent commands use that tenant’s isolated store.
-
-- Wrong or revoked key: Redis-compatible error `WRONGPASS invalid username-password pair or user is disabled.`
-- Keys must start with `bjar_` and exist in the `api_keys` table for an **active** tenant with `deleted_at IS NULL`.
-
----
-
-## End-to-end flow
-
-This script assumes the API on `http://localhost:8080` and the cache on `localhost:6380`, with migrations applied and both processes running.
-
-### Step 1 — Sign up and capture the access token
+With API on `http://localhost:8080` and cache on `localhost:6380`:
 
 ```bash
 curl -sS -X POST http://localhost:8080/api/v1/auth/signup \
   -H "Content-Type: application/json" \
   -d '{"name":"Dev User","email":"dev@example.com","password":"hunter2hunter2"}' | tee /tmp/bj-signup.json
-```
 
-Extract the access token (with `jq`):
-
-```bash
 export ACCESS_TOKEN="$(jq -r .access_token /tmp/bj-signup.json)"
-```
 
-### Step 2 — Create a tenant
-
-```bash
 curl -sS -X POST http://localhost:8080/api/v1/tenants \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"My App","plan":"free"}' | tee /tmp/bj-tenant.json
-```
 
-```bash
 export TENANT_ID="$(jq -r .id /tmp/bj-tenant.json)"
-```
 
-### Step 3 — Issue a cache API key
-
-```bash
-curl -sS -X POST "http://localhost:8080/api/v1/tenants/${TENANT_ID}/api-keys" \
+curl -sS -X POST "http://localhost:8080/api/v1/tenants/$TENANT_ID/api-keys" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"laptop-cli"}' | tee /tmp/bj-apikey.json
-```
 
-```bash
 export CACHE_API_KEY="$(jq -r .key /tmp/bj-apikey.json)"
-```
 
-**Important:** this is the only time the full key is returned. Store it in a password manager or shell-only variable.
-
-### Step 4 — Use the cache with redis-cli
-
-```bash
 redis-cli -p 6380 <<EOF
 AUTH $CACHE_API_KEY
 SET demo:hello "world"
@@ -196,37 +159,29 @@ GET demo:hello
 EOF
 ```
 
-You should see `OK`, then `OK` for `SET`, then `"world"` for `GET`.
-
-### Step 5 — (Optional) List tenants and keys over HTTP
-
-```bash
-curl -sS http://localhost:8080/api/v1/tenants \
-  -H "Authorization: Bearer $ACCESS_TOKEN" | jq .
-```
-
-```bash
-curl -sS "http://localhost:8080/api/v1/tenants/${TENANT_ID}/api-keys" \
-  -H "Authorization: Bearer $ACCESS_TOKEN" | jq .
-```
-
-List responses show **prefixes** only, not the full secret.
-
 ---
 
 ## Troubleshooting
 
+### Hosted / application issues
+
 | Symptom | Likely cause |
 |---------|----------------|
-| `migrate` cannot find migrations | Run from **repo root**, not `cmd/migrate` |
-| API `JWT init failed: JWT secret too short` | Set `JWT_SECRET` to at least 32 bytes |
-| Cache `WRONGPASS` after `AUTH` | Wrong key, revoked key, deleted tenant, or key missing `bjar_` prefix |
-| `NOAUTH Authentication required` on `SET`/`GET` | Run `AUTH <api-key>` first |
-| DB connection refused | Postgres not running or `DATABASE_URL` host/port wrong |
+| `WRONGPASS` after `AUTH` | Wrong or revoked API key, or deployment suspended |
+| `NOAUTH` on `SET`/`GET` | Run `AUTH <bjar_…>` first |
+| HTTP `401` | Missing/expired JWT on REST calls |
+
+### Local / operator issues
+
+| Symptom | Likely cause |
+|---------|----------------|
+| `migrate` cannot find migrations | Run from **repo root** |
+| API `JWT secret too short` | `JWT_SECRET` must be ≥ 32 characters |
+| DB connection refused | Postgres not running or bad `DATABASE_URL` |
 
 ---
 
-## Related files
+## Related files (contributors)
 
 - Configuration: `internal/config/config.go`
 - HTTP routes: `internal/api/routes.go`

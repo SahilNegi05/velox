@@ -1,6 +1,12 @@
-import { CODE_LANGUAGES, type CodeLanguage } from '../../constants/docs';
+import {
+  CODE_LANGUAGES,
+  type CodeLanguage,
+  DOCS_EXAMPLE_CACHE_ADDR,
+  DOCS_EXAMPLE_CACHE_HOST,
+  DOCS_EXAMPLE_CACHE_PORT,
+} from '../../constants/docs';
 import React from 'react';
-import { TabbedCodeBlock } from '../ui/TabbedCodeBlock';
+import { TabbedCodeBlock, type CodeTabItem } from '../ui/TabbedCodeBlock';
 import { CodeBlock } from '../ui/CodeBlock';
 import { Highlight, themes } from 'prism-react-renderer';
 
@@ -14,63 +20,96 @@ const goCodeString = `package main
 import (
     "context"
     "fmt"
+
     "github.com/redis/go-redis/v9"
 )
 
 var ctx = context.Background()
 
 func main() {
-    // Initialize Client
     rdb := redis.NewClient(&redis.Options{
-        Addr:     "us-east.redis.cloud:6379",
-        Password: "YOUR_PASSWORD",
+        Addr:     "${DOCS_EXAMPLE_CACHE_ADDR}",
+        Password: "bjar_REPLACE_WITH_YOUR_TENANT_API_KEY",
         DB:       0,
     })
 
-    // Ping Check
     pong, err := rdb.Ping(ctx).Result()
     fmt.Println(pong, err)
 
-    // SET
-    err = rdb.Set(ctx, "score", "100", 0).Err()
-    if err != nil { panic(err) }
+    err = rdb.Set(ctx, "demo:hello", "world", 0).Err()
+    if err != nil {
+        panic(err)
+    }
 
-    // GET
-    val, _ := rdb.Get(ctx, "score").Result()
-    fmt.Println("score", val)
+    val, _ := rdb.Get(ctx, "demo:hello").Result()
+    fmt.Println("demo:hello", val)
 }`;
 
-const respCodeString = `# Client sends:
-*3
-$3
-SET
-$5
-score
-$3
-100
+const pythonCodeString = `import redis
 
-# Server replies:
-+OK
+r = redis.Redis(
+    host="${DOCS_EXAMPLE_CACHE_HOST}",
+    port=${DOCS_EXAMPLE_CACHE_PORT},
+    password="bjar_REPLACE_WITH_YOUR_TENANT_API_KEY",
+    decode_responses=True,
+)
 
-# Client sends:
-*2
-$3
-GET
-$5
-score
+print(r.ping())
+r.set("demo:hello", "world")
+print(r.get("demo:hello"))`;
 
-# Server replies:
-$3
-100`;
+const nodeCodeString = `import { createClient } from "redis";
+
+const client = createClient({
+  url: "redis://:bjar_REPLACE_WITH_YOUR_TENANT_API_KEY@${DOCS_EXAMPLE_CACHE_HOST}:${DOCS_EXAMPLE_CACHE_PORT}",
+});
+
+await client.connect();
+await client.set("demo:hello", "world");
+console.log(await client.get("demo:hello"));
+await client.close();`;
+
+const CODE_BY_LANG: Record<CodeLanguage, string> = {
+  Go: goCodeString,
+  Python: pythonCodeString,
+  'Node.js': nodeCodeString,
+};
+
+const respCodeString = `# Velox speaks RESP like Redis. Typical sequence:
+
+# PING
+# → PONG
+
+# AUTH bjar_<your tenant API key>
+# → OK
+
+# SET demo:hello "world"
+# → OK
+
+# GET demo:hello
+# → "world" (bulk string reply)
+
+# Wrong API key after AUTH:
+# → -WRONGPASS invalid username-password pair or user is disabled.`;
 
 export function DocsCodePanel({ activeLang, setActiveLang }: DocsCodePanelProps) {
-  const codeTabs = CODE_LANGUAGES.map((lang) => ({
+  const prismLang: Record<CodeLanguage, string> = {
+    Go: 'go',
+    Python: 'python',
+    'Node.js': 'javascript',
+  };
+
+  const codeTabs: CodeTabItem[] = CODE_LANGUAGES.map((lang) => ({
     id: lang,
     label: lang,
+    copyText: CODE_BY_LANG[lang],
     content: (
-      <Highlight theme={themes.nightOwl} code={goCodeString} language="go">
+      <Highlight theme={themes.nightOwl} code={CODE_BY_LANG[lang]} language={prismLang[lang]}>
         {({ style, tokens, getLineProps, getTokenProps }) => (
-          <pre className="font-mono text-sm leading-6 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
+          <pre
+            className="bg-transparent font-mono text-sm leading-6"
+            style={{ ...style, backgroundColor: 'transparent' }}
+          >
             {tokens.map((line, i) => (
               <div key={i} {...getLineProps({ line })}>
                 {line.map((token, key) => (
@@ -81,23 +120,24 @@ export function DocsCodePanel({ activeLang, setActiveLang }: DocsCodePanelProps)
           </pre>
         )}
       </Highlight>
-    )
+    ),
   }));
 
   return (
-    <aside className="hidden h-full xl:flex flex-col gap-8 w-[420px] sticky top-[65px] h-[calc(100vh-65px)] bg-transparent pt-8 pb-8 pr-8 pl-4 overflow-y-auto">
-      {/* Language tabs using shared component */}
+    <aside className="sticky top-[65px] hidden h-[calc(100vh-65px)] h-full w-[420px] flex-col gap-8 overflow-y-auto bg-transparent pb-8 pl-4 pr-8 pt-8 xl:flex">
       <TabbedCodeBlock
         tabs={codeTabs}
         activeTab={activeLang}
         onTabChange={(id) => setActiveLang(id as CodeLanguage)}
       />
 
-      {/* RESP protocol panel using shared component */}
-      <CodeBlock filename="RESP Protocol" variant="terminal">
+      <CodeBlock filename="RESP (excerpt)" variant="terminal" copyText={respCodeString}>
         <Highlight theme={themes.nightOwl} code={respCodeString} language="bash">
           {({ style, tokens, getLineProps, getTokenProps }) => (
-            <pre className="font-mono text-sm leading-6 bg-transparent" style={{ ...style, backgroundColor: 'transparent' }}>
+            <pre
+              className="bg-transparent font-mono text-sm leading-6"
+              style={{ ...style, backgroundColor: 'transparent' }}
+            >
               {tokens.map((line, i) => (
                 <div key={i} {...getLineProps({ line })}>
                   {line.map((token, key) => (

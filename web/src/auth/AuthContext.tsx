@@ -1,4 +1,4 @@
-// auth/AuthContext.tsx — ByteJar authentication context
+// auth/AuthContext.tsx — Velox authentication context
 //
 // Provides:
 //   - `useAuth()` hook to access { user, isAuthenticated, login, signup, logout }
@@ -20,7 +20,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login:  (payload: LoginPayload)  => Promise<void>;
+  login: (payload: LoginPayload) => Promise<void>;
   signup: (payload: SignupPayload) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -46,10 +46,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const [, payloadB64] = access.split('.');
         const payload = JSON.parse(atob(payloadB64));
-        
+
         // Check if token is expired
         const isExpired = payload.exp && payload.exp * 1000 < Date.now();
-        
+
         if (isExpired) {
           TokenStore.clearTokens();
           setUser(null);

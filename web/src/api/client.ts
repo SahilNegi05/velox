@@ -1,4 +1,4 @@
-// api/client.ts — ByteJar API client
+// api/client.ts — Velox API client
 //
 // Responsibilities:
 //   - Stores access/refresh tokens in localStorage.
@@ -13,22 +13,22 @@ const BASE_URL = '/api/v1';
 // ---------------------------------------------------------------------------
 
 const KEYS = {
-  ACCESS:  'bj_access_token',
+  ACCESS: 'bj_access_token',
   REFRESH: 'bj_refresh_token',
 } as const;
 
 export const TokenStore = {
-  getAccess:     ()      => localStorage.getItem(KEYS.ACCESS),
-  getRefresh:    ()      => localStorage.getItem(KEYS.REFRESH),
-  setTokens:     (access: string, refresh: string) => {
+  getAccess: () => localStorage.getItem(KEYS.ACCESS),
+  getRefresh: () => localStorage.getItem(KEYS.REFRESH),
+  setTokens: (access: string, refresh: string) => {
     localStorage.setItem(KEYS.ACCESS, access);
     localStorage.setItem(KEYS.REFRESH, refresh);
   },
-  clearTokens:   ()      => {
+  clearTokens: () => {
     localStorage.removeItem(KEYS.ACCESS);
     localStorage.removeItem(KEYS.REFRESH);
   },
-  isAuthenticated: ()    => !!localStorage.getItem(KEYS.ACCESS),
+  isAuthenticated: () => !!localStorage.getItem(KEYS.ACCESS),
 };
 
 // ---------------------------------------------------------------------------
@@ -36,24 +36,24 @@ export const TokenStore = {
 // ---------------------------------------------------------------------------
 
 export interface AuthResponse {
-  access_token:  string;
+  access_token: string;
   refresh_token: string;
-  expires_in:    number;
+  expires_in: number;
 }
 
 export interface SignupPayload {
-  name:     string;
-  email:    string;
+  name: string;
+  email: string;
   password: string;
 }
 
 export interface LoginPayload {
-  email:    string;
+  email: string;
   password: string;
 }
 
 export interface ApiError {
-  error?:  string;
+  error?: string;
   errors?: Record<string, string>;
 }
 
@@ -61,14 +61,10 @@ export interface ApiError {
 // Core fetch wrapper
 // ---------------------------------------------------------------------------
 
-async function request<T>(
-  path: string,
-  options: RequestInit = {},
-  _retry = true,
-): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, _retry = true): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> ?? {}),
+    ...((options.headers as Record<string, string>) ?? {}),
   };
 
   const access = TokenStore.getAccess();
@@ -84,7 +80,7 @@ async function request<T>(
     }
     // Refresh failed — clear tokens so UI falls back to login.
     TokenStore.clearTokens();
-    
+
     // Notify the AuthContext to clear the React state
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('auth:unauthorized'));
@@ -96,9 +92,7 @@ async function request<T>(
   if (!res.ok) {
     const body: ApiError = await res.json().catch(() => ({}));
     const message =
-      body.error ??
-      Object.values(body.errors ?? {}).join(', ') ??
-      `HTTP ${res.status}`;
+      body.error ?? Object.values(body.errors ?? {}).join(', ') ?? `HTTP ${res.status}`;
     throw new ApiClientError(message, res.status, body.errors);
   }
 
@@ -118,9 +112,9 @@ async function tryRefresh(): Promise<boolean> {
 
   try {
     const res = await fetch(`${BASE_URL}/auth/refresh`, {
-      method:  'POST',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ refresh_token: refresh }),
+      body: JSON.stringify({ refresh_token: refresh }),
     });
 
     if (!res.ok) return false;
@@ -141,7 +135,7 @@ export class ApiClientError extends Error {
   constructor(
     message: string,
     public status: number,
-    public fieldErrors?: Record<string, string>,
+    public fieldErrors?: Record<string, string>
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -156,13 +150,13 @@ export const authApi = {
   signup: (payload: SignupPayload): Promise<AuthResponse> =>
     request('/auth/signup', {
       method: 'POST',
-      body:   JSON.stringify(payload),
+      body: JSON.stringify(payload),
     }),
 
   login: (payload: LoginPayload): Promise<AuthResponse> =>
     request('/auth/login', {
       method: 'POST',
-      body:   JSON.stringify(payload),
+      body: JSON.stringify(payload),
     }),
 
   logout: async (): Promise<void> => {
@@ -170,8 +164,10 @@ export const authApi = {
     if (refresh) {
       await request('/auth/logout', {
         method: 'POST',
-        body:   JSON.stringify({ refresh_token: refresh }),
-      }).catch(() => {/* best-effort */});
+        body: JSON.stringify({ refresh_token: refresh }),
+      }).catch(() => {
+        /* best-effort */
+      });
     }
     TokenStore.clearTokens();
   },
@@ -200,9 +196,9 @@ export interface CreateTenantPayload {
 
 export const tenantApi = {
   listTenants: (): Promise<ListTenantsResponse> => request('/tenants'),
-  createTenant: (payload: CreateTenantPayload): Promise<Tenant> => 
+  createTenant: (payload: CreateTenantPayload): Promise<Tenant> =>
     request('/tenants', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     }),
 };

@@ -35,7 +35,7 @@
 Each tenant gets a fully **isolated** in-memory data store with configurable quotas, per-tenant metrics, snapshot persistence, and a management REST API. Think of it as a lightweight, self-hostable alternative to Redis Cloud or AWS ElastiCache with a built-in billing and multi-tenancy layer.
 
 ```bash
-# After creating a tenant API key via the HTTP API (see docs/DEVELOPMENT.md):
+# After creating a tenant API key (console or API; see docs/DEVELOPMENT.md):
 redis-cli -p 6380
 127.0.0.1:6380> AUTH bjar_xxxxxxxx...
 OK
@@ -335,7 +335,7 @@ ByteJar/
 
 ## Quick Start
 
-For a single document that covers **local installation**, **authentication** (HTTP JWT + cache API keys), and a **copy-paste end-to-end** flow, see the **[Developer guide](docs/DEVELOPMENT.md)**.
+For the **hosted product** (what customers use), **authentication**, and optional **REST automation**—plus an **appendix** for local/self-hosted development—see **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. The web UI at `/docs` matches that story for end users.
 
 ### Prerequisites
 

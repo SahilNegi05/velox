@@ -9,6 +9,8 @@ import Docs from './Docs';
 import Features from './pages/Features';
 import Pricing from './pages/Pricing';
 import Blog from './pages/Blog';
+import BlogDetail from './pages/BlogDetail';
+import Support from './pages/Support';
 import NotFound from './pages/NotFound';
 import Dashboard from './pages/Dashboard';
 import Instances from './pages/dashboard/Instances';
@@ -23,20 +25,57 @@ function App() {
         <Router>
           <Routes>
             {/* Public routes */}
-            <Route path="/"       element={<Home />} />
+            <Route path="/" element={<Home />} />
             <Route path="/features" element={<Features />} />
-            <Route path="/pricing"  element={<Pricing />} />
-            <Route path="/blog"     element={<Blog />} />
+            <Route path="/pricing" element={<Pricing />} />
+            <Route path="/blog" element={<Blog />} />
+            <Route path="/blog/:id" element={<BlogDetail />} />
+            <Route path="/support" element={<Support />} />
             <Route path="/signup" element={<Signup />} />
-            <Route path="/login"  element={<Login />} />
-            <Route path="/docs"   element={<Docs />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/docs" element={<Docs />} />
 
             {/* Protected routes */}
-            <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-            <Route path="/dashboard/instances" element={<ProtectedRoute><Instances /></ProtectedRoute>} />
-            <Route path="/dashboard/apikeys" element={<ProtectedRoute><ApiKeys /></ProtectedRoute>} />
-            <Route path="/dashboard/metrics" element={<ProtectedRoute><Metrics /></ProtectedRoute>} />
-            <Route path="/dashboard/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/instances"
+              element={
+                <ProtectedRoute>
+                  <Instances />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/apikeys"
+              element={
+                <ProtectedRoute>
+                  <ApiKeys />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/metrics"
+              element={
+                <ProtectedRoute>
+                  <Metrics />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/dashboard/settings"
+              element={
+                <ProtectedRoute>
+                  <Settings />
+                </ProtectedRoute>
+              }
+            />
 
             {/* 404 Catch-all */}
             <Route path="*" element={<NotFound />} />

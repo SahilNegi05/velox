@@ -2,7 +2,8 @@ import { Terminal, Shield, LineChart, Folder, Database, Network } from 'lucide-r
 import type { NavItem, Feature, HeroCard, TechStack, DataCenterRegion } from '../types';
 
 // ─── App Meta ─────────────────────────────────────────────────────────────────
-export const APP_NAME = 'RedisCloud';
+export const APP_NAME = 'Velox';
+export const APP_NAME_LOWER = 'velox';
 export const APP_VERSION = 'v2.4.0';
 export const COPYRIGHT_YEAR = '2024';
 

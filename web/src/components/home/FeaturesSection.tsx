@@ -3,95 +3,105 @@ import { FEATURES_HEADING, FEATURES_SUBTEXT } from '../../constants';
 
 export function FeaturesSection() {
   return (
-    <section className="w-full pt-16 pb-20 flex flex-col items-center">
+    <section className="flex w-full flex-col items-center pb-20 pt-16">
       {/* Header */}
-      <div className="text-center mb-16 max-w-2xl">
-        <h2 className="text-3xl md:text-4xl font-bold text-text-main mb-4">{FEATURES_HEADING}</h2>
-        <p className="text-text-dim text-sm md:text-base leading-relaxed">
-          {FEATURES_SUBTEXT}
-        </p>
+      <div className="mb-16 max-w-2xl text-center">
+        <h2 className="mb-4 text-3xl font-bold text-text-main md:text-4xl">{FEATURES_HEADING}</h2>
+        <p className="text-sm leading-relaxed text-text-dim md:text-base">{FEATURES_SUBTEXT}</p>
       </div>
 
       {/* Bento Grid */}
-      <div className="w-full grid grid-cols-1 md:grid-cols-12 gap-6 auto-rows-[minmax(200px,_auto)]">
-        
+      <div className="grid w-full auto-rows-[minmax(200px,_auto)] grid-cols-1 gap-6 md:grid-cols-12">
         {/* Top Left - RESP Support (Col Span 7) */}
-        <div className="md:col-span-7 rounded-[32px] bg-surface border border-surface-border p-8 flex flex-col justify-between group relative overflow-hidden shadow-sm hover:shadow-xl transition-shadow duration-500">
-          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-          
+        <div className="group relative flex flex-col justify-between overflow-hidden rounded-[32px] border border-surface-border bg-surface p-8 shadow-sm transition-shadow duration-500 hover:shadow-xl md:col-span-7">
+          <div className="from-primary/5 absolute inset-0 bg-gradient-to-br to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
+
           <div className="relative z-10">
-            <div className="w-12 h-12 rounded-2xl bg-background-app border border-surface-border flex items-center justify-center mb-6 text-primary shadow-sm">
-              <Database className="w-6 h-6" />
+            <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-surface-border bg-background-app text-primary shadow-sm">
+              <Database className="h-6 w-6" />
             </div>
-            <h3 className="text-2xl font-bold text-text-main mb-4">100% RESP Compatibility</h3>
-            <p className="text-text-dim text-base leading-relaxed max-w-md">
-              Full compatibility with the Redis Serialization Protocol. Use your existing drivers, tools, and libraries without changing a single line of code.
+            <h3 className="mb-4 text-2xl font-bold text-text-main">100% RESP Compatibility</h3>
+            <p className="max-w-md text-base leading-relaxed text-text-dim">
+              Full compatibility with the Redis Serialization Protocol. Use your existing drivers,
+              tools, and libraries without changing a single line of code.
             </p>
           </div>
 
-          <div className="mt-8 flex items-center gap-3 relative z-10">
-            <input 
-              type="text" 
-              value="redis-cli -h us-east-1.rediscloud.com -p 6379" 
-              className="bg-background-app border border-surface-border rounded-xl px-4 py-3 text-sm text-text-main font-mono w-full max-w-[350px] shadow-inner"
+          <div className="relative z-10 mt-8 flex items-center gap-3">
+            <input
+              type="text"
+              value="redis-cli -h us-east-1.rediscloud.com -p 6379"
+              className="w-full max-w-[350px] rounded-xl border border-surface-border bg-background-app px-4 py-3 font-mono text-sm text-text-main shadow-inner"
               readOnly
             />
-            <button className="bg-dark hover:bg-dark/90 text-white text-sm font-mono px-6 py-3 rounded-xl border border-dark transition-colors shadow-md">
+            <button className="hover:bg-dark/90 rounded-xl border border-dark bg-dark px-6 py-3 font-mono text-sm text-white shadow-md transition-colors">
               CONNECT
             </button>
           </div>
         </div>
 
         {/* Top Right - Isolation (Col Span 5) */}
-        <div className="md:col-span-5 rounded-[32px] bg-surface border border-surface-border p-8 flex flex-col justify-center group relative overflow-hidden shadow-sm hover:shadow-xl transition-shadow duration-500">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-primary/5 blur-[80px] rounded-full pointer-events-none group-hover:bg-primary/10 transition-colors duration-500" />
-          
+        <div className="group relative flex flex-col justify-center overflow-hidden rounded-[32px] border border-surface-border bg-surface p-8 shadow-sm transition-shadow duration-500 hover:shadow-xl md:col-span-5">
+          <div className="bg-primary/5 group-hover:bg-primary/10 pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full blur-[80px] transition-colors duration-500" />
+
           <div className="relative z-10">
-            <div className="w-12 h-12 rounded-2xl bg-background-app border border-surface-border flex items-center justify-center mb-6 text-primary shadow-sm">
-              <Shield className="w-6 h-6" />
+            <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-surface-border bg-background-app text-primary shadow-sm">
+              <Shield className="h-6 w-6" />
             </div>
-            <h3 className="text-2xl font-bold text-text-main mb-4">Complete Isolation</h3>
-            <p className="text-text-dim text-base leading-relaxed">
-              Hard kernel-level boundaries between tenants. No noisy neighbor problems. Your data is encrypted at rest and in transit.
+            <h3 className="mb-4 text-2xl font-bold text-text-main">Complete Isolation</h3>
+            <p className="text-base leading-relaxed text-text-dim">
+              Hard kernel-level boundaries between tenants. No noisy neighbor problems. Your data is
+              encrypted at rest and in transit.
             </p>
           </div>
         </div>
 
         {/* Bottom Left - Edge (Col Span 4) */}
-        <div className="md:col-span-4 rounded-[32px] bg-surface border border-surface-border p-8 flex flex-col justify-between group relative overflow-hidden shadow-sm hover:shadow-xl transition-shadow duration-500">
+        <div className="group relative flex flex-col justify-between overflow-hidden rounded-[32px] border border-surface-border bg-surface p-8 shadow-sm transition-shadow duration-500 hover:shadow-xl md:col-span-4">
           <div className="relative z-10">
-            <div className="w-12 h-12 rounded-2xl bg-background-app border border-surface-border flex items-center justify-center mb-6 text-primary shadow-sm">
-              <Globe2 className="w-6 h-6" />
+            <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-surface-border bg-background-app text-primary shadow-sm">
+              <Globe2 className="h-6 w-6" />
             </div>
-            <h3 className="text-2xl font-bold text-text-main mb-3">Global Edge Network</h3>
-            <p className="text-text-dim text-base leading-relaxed mb-8">
-              Deploy your caches instantly to data centers close to your users to ensure sub-millisecond latency.
+            <h3 className="mb-3 text-2xl font-bold text-text-main">Global Edge Network</h3>
+            <p className="mb-8 text-base leading-relaxed text-text-dim">
+              Deploy your caches instantly to data centers close to your users to ensure
+              sub-millisecond latency.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 relative z-10">
-            <span className="text-xs font-mono text-text-dim bg-background-app border border-surface-border px-3 py-1.5 rounded-lg shadow-sm">US-EAST</span>
-            <span className="text-xs font-mono text-primary bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-lg shadow-sm">EU-CENTRAL</span>
-            <span className="text-xs font-mono text-text-dim bg-background-app border border-surface-border px-3 py-1.5 rounded-lg shadow-sm">AP-SOUTH</span>
+          <div className="relative z-10 flex flex-wrap gap-2">
+            <span className="rounded-lg border border-surface-border bg-background-app px-3 py-1.5 font-mono text-xs text-text-dim shadow-sm">
+              US-EAST
+            </span>
+            <span className="bg-primary/10 border-primary/20 rounded-lg border px-3 py-1.5 font-mono text-xs text-primary shadow-sm">
+              EU-CENTRAL
+            </span>
+            <span className="rounded-lg border border-surface-border bg-background-app px-3 py-1.5 font-mono text-xs text-text-dim shadow-sm">
+              AP-SOUTH
+            </span>
           </div>
         </div>
 
         {/* Bottom Right - Analytics (Col Span 8) */}
-        <div className="md:col-span-8 rounded-[32px] bg-dark border border-surface-border p-0 group relative overflow-hidden flex flex-col justify-end min-h-[350px] shadow-sm hover:shadow-xl transition-shadow duration-500">
+        <div className="group relative flex min-h-[350px] flex-col justify-end overflow-hidden rounded-[32px] border border-surface-border bg-dark p-0 shadow-sm transition-shadow duration-500 hover:shadow-xl md:col-span-8">
           {/* Background Image */}
           <div className="absolute inset-0 z-0">
-            <img src="/neural-wave.png" alt="Prometheus Analytics" className="w-full h-full object-cover object-center opacity-60 group-hover:opacity-80 transition-opacity duration-700" />
-            <div className="absolute inset-0 bg-gradient-to-t from-dark via-dark/60 to-transparent" />
+            <img
+              src="/neural-wave.png"
+              alt="Prometheus Analytics"
+              className="h-full w-full object-cover object-center opacity-60 transition-opacity duration-700 group-hover:opacity-80"
+            />
+            <div className="via-dark/60 absolute inset-0 bg-gradient-to-t from-dark to-transparent" />
           </div>
 
           <div className="relative z-10 p-8 pt-24">
-            <h3 className="text-2xl font-bold text-white mb-2">Prometheus Metrics & Telemetry</h3>
-            <p className="text-white/60 text-base leading-relaxed max-w-md">
-              Export detailed latency, hit rates, and throughput metrics directly to your existing Prometheus or Grafana stack. Deep insight into your memory usage.
+            <h3 className="mb-2 text-2xl font-bold text-white">Prometheus Metrics & Telemetry</h3>
+            <p className="max-w-md text-base leading-relaxed text-white/60">
+              Export detailed latency, hit rates, and throughput metrics directly to your existing
+              Prometheus or Grafana stack. Deep insight into your memory usage.
             </p>
           </div>
         </div>
-
       </div>
     </section>
   );
