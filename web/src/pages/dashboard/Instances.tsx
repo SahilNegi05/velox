@@ -5,6 +5,13 @@ import { Button } from '../../components/ui/Button';
 import { CopyButton } from '../../components/ui/CopyButton';
 import { IconButton } from '../../components/ui/IconButton';
 import { tenantApi, type Tenant } from '../../api/client';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/Select';
 
 export default function Instances() {
   const [instances, setInstances] = useState<Tenant[]>([]);
@@ -184,15 +191,19 @@ export default function Instances() {
 
               <div>
                 <label className="mb-2 block text-sm font-bold text-text-dim">Plan</label>
-                <select
+                <Select
                   value={newPlan}
-                  onChange={(e) => setNewPlan(e.target.value as 'free' | 'pro' | 'enterprise')}
-                  className="w-full appearance-none rounded-xl border border-surface-border bg-surface px-4 py-3 text-text-main outline-none transition-colors focus:border-primary"
+                  onValueChange={(val) => setNewPlan(val as 'free' | 'pro' | 'enterprise')}
                 >
-                  <option value="free">Free Tier (25MB)</option>
-                  <option value="pro">Pro Tier (5GB)</option>
-                  <option value="enterprise">Enterprise (Custom)</option>
-                </select>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select a plan..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="free">Free Tier (25MB)</SelectItem>
+                    <SelectItem value="pro">Pro Tier (5GB)</SelectItem>
+                    <SelectItem value="enterprise">Enterprise (Custom)</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {error && <p className="text-sm font-semibold text-red-500">{error}</p>}

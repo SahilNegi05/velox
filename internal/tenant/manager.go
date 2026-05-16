@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 // MetricsRecorder is the subset of *metrics.MetricsCollector needed by the
@@ -40,7 +42,11 @@ type TenantManager struct {
 	tenants     map[string]*Tenant // tenantID -> *Tenant (in-memory cache)
 	registry    *TenantRegistry
 	snapshotDir string
-	metrics     MetricsRecorder // optional; nil = no instrumentation
+	// snapshotEncKey is optional 32-byte key for encrypting per-tenant snapshots at rest.
+	snapshotEncKey []byte
+	metrics        MetricsRecorder // optional; nil = no instrumentation
+
+	opLimiters sync.Map // tenantID -> *rate.Limiter (approximate max_ops_per_sec)
 }
 
 // NewTenantManager constructs a TenantManager backed by the given registry.
@@ -58,6 +64,36 @@ func NewTenantManager(registry *TenantRegistry) *TenantManager {
 // Must be called before Warmup() so stores get instrumented at pre-warm time.
 func (tm *TenantManager) SetMetrics(m MetricsRecorder) {
 	tm.metrics = m
+}
+
+// SetSnapshotDir sets the on-disk directory for per-tenant snapshot files.
+func (tm *TenantManager) SetSnapshotDir(dir string) {
+	tm.snapshotDir = dir
+}
+
+// SetSnapshotEncryptionKey configures at-rest snapshot encryption (32-byte key).
+func (tm *TenantManager) SetSnapshotEncryptionKey(key []byte) {
+	if len(key) == 32 {
+		tm.snapshotEncKey = append([]byte(nil), key...)
+	} else {
+		tm.snapshotEncKey = nil
+	}
+}
+
+// AllowOp enforces a per-tenant token bucket using Quota.MaxOpsPerSec (best-effort, in-process).
+func (tm *TenantManager) AllowOp(tenantID string, maxPerSec int) bool {
+	if maxPerSec <= 0 {
+		return true
+	}
+	burst := maxPerSec
+	if burst > 200 {
+		burst = 200
+	}
+	if burst < 1 {
+		burst = 1
+	}
+	v, _ := tm.opLimiters.LoadOrStore(tenantID, rate.NewLimiter(rate.Limit(float64(maxPerSec)), burst))
+	return v.(*rate.Limiter).Allow()
 }
 
 // Warmup pre-warms all active tenants from the registry into memory.
@@ -88,6 +124,7 @@ func (tm *TenantManager) attachStore(t *Tenant) {
 	if tm.snapshotDir != "" {
 		snapshotPath := filepath.Join(tm.snapshotDir, t.ID)
 		s.SetSnapshotPath(snapshotPath)
+		s.SetSnapshotEncryptionKey(tm.snapshotEncKey)
 		if err := s.Load(snapshotPath); err != nil {
 			log.Printf("[TenantManager] no snapshot for %s: %v", t.ID, err)
 		}

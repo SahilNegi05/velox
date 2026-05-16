@@ -77,6 +77,11 @@ func (s *Store) Save(path string) error {
 		return err
 	}
 
+	payload, err := s.encryptSnapshotBlob(buf.Bytes())
+	if err != nil {
+		return err
+	}
+
 	// 2. Write to temp file
 	tmpPath := path + ".tmp"
 	tmpFile, err := os.Create(tmpPath)
@@ -84,7 +89,7 @@ func (s *Store) Save(path string) error {
 		return err
 	}
 
-	if _, err := tmpFile.Write(buf.Bytes()); err != nil {
+	if _, err := tmpFile.Write(payload); err != nil {
 		tmpFile.Close()
 		os.Remove(tmpPath)
 		return err
@@ -128,14 +133,18 @@ func (s *Store) Save(path string) error {
 
 // Load restores the store data from a file.
 func (s *Store) Load(path string) error {
-	file, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+
+	plain, err := s.decryptSnapshotBlob(raw)
+	if err != nil {
+		return err
+	}
 
 	var snapshot Snapshot
-	if err := gob.NewDecoder(file).Decode(&snapshot); err != nil {
+	if err := gob.NewDecoder(bytes.NewReader(plain)).Decode(&snapshot); err != nil {
 		return err
 	}
 

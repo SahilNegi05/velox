@@ -20,6 +20,13 @@ import {
 import { APP_NAME, TECH_STACKS, DATA_CENTER_REGIONS } from './constants';
 import { useAuth } from './auth/AuthContext';
 import { ApiClientError } from './api/client';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from './components/ui/Select';
 
 export default function Signup() {
   const navigate = useNavigate();
@@ -305,24 +312,21 @@ export default function Signup() {
                   <Info className="h-4 w-4 text-text-dim" />
                 </span>
               </label>
-              <div className="group relative">
-                <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-text-dim">
-                  <Globe className="h-5 w-5" />
-                </span>
-                <select
-                  id="signup-region"
-                  className="focus:ring-primary/20 w-full cursor-pointer appearance-none rounded-2xl border border-surface-border bg-surface p-4 pl-12 text-base text-text-main outline-none transition-all hover:border-primary focus:ring-4"
-                >
+              <Select defaultValue={DATA_CENTER_REGIONS[0].value}>
+                <SelectTrigger className="h-14 pl-12">
+                  <span className="pointer-events-none absolute left-4 flex items-center text-text-dim">
+                    <Globe className="h-5 w-5" />
+                  </span>
+                  <SelectValue placeholder="Select a region..." />
+                </SelectTrigger>
+                <SelectContent>
                   {DATA_CENTER_REGIONS.map((r) => (
-                    <option key={r.value} value={r.value}>
+                    <SelectItem key={r.value} value={r.value}>
                       {r.label}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
-                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-4 text-text-dim">
-                  <ChevronDown className="h-5 w-5" />
-                </div>
-              </div>
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Tech stack */}

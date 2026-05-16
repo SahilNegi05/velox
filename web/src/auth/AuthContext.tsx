@@ -2,11 +2,10 @@
 //
 // Provides:
 //   - `useAuth()` hook to access { user, isAuthenticated, login, signup, logout }
-//   - Hydrates from localStorage on mount so page refreshes don't log users out.
-//   - Persists tokens via the API client's TokenStore.
+//   - Session is validated via GET /api/v1/auth/me (httpOnly cookies + optional Bearer).
 
 import { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
-import { authApi, TokenStore, type LoginPayload, type SignupPayload } from '../api/client';
+import { authApi, sessionApi, TokenStore, type LoginPayload, type SignupPayload } from '../api/client';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -39,49 +38,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // On mount: if tokens exist, validate expiration and decode.
   useEffect(() => {
-    const access = TokenStore.getAccess();
-    if (access) {
+    let cancelled = false;
+
+    const hydrate = async () => {
       try {
-        const [, payloadB64] = access.split('.');
-        const payload = JSON.parse(atob(payloadB64));
-
-        // Check if token is expired
-        const isExpired = payload.exp && payload.exp * 1000 < Date.now();
-
-        if (isExpired) {
-          TokenStore.clearTokens();
-          setUser(null);
-        } else if (payload?.email) {
-          setUser({ email: payload.email });
-        }
+        const me = await sessionApi.me();
+        if (!cancelled) setUser({ email: me.email });
       } catch {
         TokenStore.clearTokens();
-        setUser(null);
+        if (!cancelled) setUser(null);
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-    }
-    setIsLoading(false);
+    };
 
-    // Global listener for 401 Unauthorized from any API call
+    void hydrate();
+
     const handleUnauthorized = () => {
       setUser(null);
     };
     window.addEventListener('auth:unauthorized', handleUnauthorized);
-    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
   }, []);
 
   const login = useCallback(async (payload: LoginPayload) => {
     const res = await authApi.login(payload);
     TokenStore.setTokens(res.access_token, res.refresh_token);
-    // Decode email from access token.
-    try {
-      const [, payloadB64] = res.access_token.split('.');
-      const tokenPayload = JSON.parse(atob(payloadB64));
-      setUser({ email: tokenPayload.email ?? payload.email });
-    } catch {
-      setUser({ email: payload.email });
-    }
+    setUser({ email: payload.email });
   }, []);
 
   const signup = useCallback(async (payload: SignupPayload) => {

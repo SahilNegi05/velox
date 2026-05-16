@@ -26,6 +26,9 @@ func main() {
 	// Step 1: Load configuration from environment variables.
 	// -------------------------------------------------------------------------
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("[startup] config validation failed: %v", err)
+	}
 	log.Printf("[startup] ByteJar API server — addr=%s", cfg.APIAddr)
 	// NOTE: Never log cfg.DatabaseURL — it contains credentials.
 	// NOTE: Never log cfg.JWTSecret or cfg.StripeSecretKey.
@@ -87,7 +90,7 @@ func main() {
 	// -------------------------------------------------------------------------
 	// Step 8: Build the HTTP server.
 	// -------------------------------------------------------------------------
-	apiServer := api.NewServer(pool, cfg.JWTSecret, mc, ms, sc, uc, wh, cfg.CacheAddr)
+	apiServer := api.NewServer(cfg, pool, mc, ms, sc, uc, wh)
 
 	srv := &http.Server{
 		Addr:    cfg.APIAddr,

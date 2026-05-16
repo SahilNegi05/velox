@@ -39,6 +39,7 @@ func ResolveTenantIDForAPIKey(ctx context.Context, pool *pgxpool.Pool, rawKey st
 			AND t.status = 'active'
 		WHERE k.key_hash = $1
 			AND k.revoked_at IS NULL
+			AND (k.expires_at IS NULL OR k.expires_at > NOW())
 		LIMIT 1
 	`, hash).Scan(&tenantID)
 	if err != nil {

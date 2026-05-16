@@ -78,6 +78,9 @@ type Store struct {
 	// snapshotPath is the path where the snapshot is saved.
 	snapshotPath string
 
+	// snapshotMasterKey is optional 32-byte AES key material for at-rest snapshot encryption.
+	snapshotMasterKey []byte
+
 	// tenantID identifies which tenant this Store belongs to.
 	// Passed through to RecordOperation so metrics are per-tenant.
 	tenantID string
@@ -106,6 +109,16 @@ func NewStore() *Store {
 // SetSnapshotPath sets the file path used by Save/Load.
 func (s *Store) SetSnapshotPath(path string) {
 	s.snapshotPath = path
+}
+
+// SetSnapshotEncryptionKey configures AES-256-GCM snapshot encryption (32-byte key).
+// Pass nil or a non-32-byte slice to disable encryption for new writes (legacy/plain still loads).
+func (s *Store) SetSnapshotEncryptionKey(key []byte) {
+	if len(key) == 32 {
+		s.snapshotMasterKey = append([]byte(nil), key...)
+	} else {
+		s.snapshotMasterKey = nil
+	}
 }
 
 // SetMetrics attaches a MetricsRecorder and the owning tenant ID.

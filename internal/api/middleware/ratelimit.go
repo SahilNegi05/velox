@@ -27,6 +27,9 @@ type visitor struct {
 var (
 	mu       sync.Mutex
 	visitors = make(map[string]*visitor)
+
+	authMu       sync.Mutex
+	authVisitors = make(map[string]*visitor)
 )
 
 // getVisitor: check for existing visitor and update last seen time
@@ -43,6 +46,49 @@ func getVisitor(key string) *rate.Limiter {
 		lastSeen: time.Now(),
 	}
 	return limiter
+}
+
+// getAuthVisitor returns a stricter per-IP limiter for auth endpoints (~5/min, burst 10).
+func getAuthVisitor(key string) *rate.Limiter {
+	authMu.Lock()
+	defer authMu.Unlock()
+	if v, ok := authVisitors[key]; ok {
+		v.lastSeen = time.Now()
+		return v.limiter
+	}
+	lim := rate.NewLimiter(rate.Limit(5)/60, 10)
+	authVisitors[key] = &visitor{
+		limiter:  lim,
+		lastSeen: time.Now(),
+	}
+	return lim
+}
+
+// AuthRateLimit applies a strict per-IP limit for login/signup/refresh/logout.
+func AuthRateLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clientIP := r.Header.Get("X-Forwarded-For")
+		if clientIP != "" {
+			clientIP = strings.Split(clientIP, ",")[0]
+			clientIP = strings.TrimSpace(clientIP)
+		} else {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err == nil {
+				clientIP = host
+			} else {
+				clientIP = r.RemoteAddr
+			}
+		}
+		limiter := getAuthVisitor(clientIP)
+		if !limiter.Allow() {
+			w.Header().Set("Retry-After", "60")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"too many auth attempts"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // RateLimit middleware:
@@ -90,6 +136,13 @@ func init() {
 				}
 			}
 			mu.Unlock()
+			authMu.Lock()
+			for k, v := range authVisitors {
+				if time.Since(v.lastSeen) > 5*time.Minute {
+					delete(authVisitors, k)
+				}
+			}
+			authMu.Unlock()
 		}
 	}()
 }

@@ -27,14 +27,23 @@ const (
 func Auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("Authorization")
-		if token == "" || !strings.HasPrefix(token, "Bearer ") {
+		if strings.HasPrefix(token, "Bearer ") {
+			token = strings.TrimPrefix(token, "Bearer ")
+		} else {
+			token = ""
+		}
+		if token == "" {
+			if c, err := r.Cookie("bj_access"); err == nil {
+				token = c.Value
+			}
+		}
+		if token == "" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"error": "invalid or expired token"}`))
 			return
 		}
 
-		token = strings.TrimPrefix(token, "Bearer ")
 		claims, err := auth.VerifyJWT(token)
 		if err != nil {
 			log.Printf("WARN: failed auth: %v", err)

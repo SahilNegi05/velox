@@ -90,9 +90,12 @@ func (h *CacheBrowserHandler) ListKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := r.URL.Query().Get("apikey")
+	apiKey := r.Header.Get("X-Cache-Api-Key")
 	if apiKey == "" {
-		writeError(w, http.StatusBadRequest, "apikey query param required (your bjar_... key)")
+		apiKey = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if apiKey == "" {
+		writeError(w, http.StatusBadRequest, "X-Cache-Api-Key or Authorization: Bearer header required")
 		return
 	}
 
@@ -174,9 +177,12 @@ func (h *CacheBrowserHandler) GetKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	apiKey := r.URL.Query().Get("apikey")
+	apiKey := r.Header.Get("X-Cache-Api-Key")
 	if apiKey == "" {
-		writeError(w, http.StatusBadRequest, "apikey query param required")
+		apiKey = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if apiKey == "" {
+		writeError(w, http.StatusBadRequest, "X-Cache-Api-Key or Authorization: Bearer header required")
 		return
 	}
 

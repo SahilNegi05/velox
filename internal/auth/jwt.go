@@ -28,8 +28,8 @@ type JWTManager struct {
 
 // NewJWTManager creates a new JWTManager.
 func NewJWTManager(secret string) (*JWTManager, error) {
-	if len(secret) < 32 {
-		return nil, errors.New("JWT secret too short (min 32 bytes)")
+	if len(secret) < 64 {
+		return nil, errors.New("JWT secret too short (min 64 bytes)")
 	}
 	return &JWTManager{secret: []byte(secret)}, nil
 }

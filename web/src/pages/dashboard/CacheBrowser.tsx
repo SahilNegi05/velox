@@ -136,6 +136,14 @@ function KeyDetailDrawer({
   );
 }
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/Select';
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export function CacheBrowserPage() {
@@ -195,16 +203,19 @@ export function CacheBrowserPage() {
               <label className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-text-dim">
                 Tenant
               </label>
-              <select
+              <Select
                 value={selectedTenant}
-                onChange={e => { setSelectedTenant(e.target.value); setSearched(false); }}
-                className="w-full rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+                onValueChange={id => { setSelectedTenant(id); setSearched(false); }}
               >
-                <option value="">Select a tenant…</option>
-                {tenants.map(t => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select a tenant…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {tenants.map(t => (
+                    <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             {/* API Key */}

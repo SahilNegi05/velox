@@ -70,7 +70,11 @@ async function request<T>(path: string, options: RequestInit = {}, _retry = true
   const access = TokenStore.getAccess();
   if (access) headers['Authorization'] = `Bearer ${access}`;
 
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
 
   // Transparent token refresh on 401.
   if (res.status === 401 && _retry) {
@@ -108,19 +112,25 @@ async function request<T>(path: string, options: RequestInit = {}, _retry = true
 
 async function tryRefresh(): Promise<boolean> {
   const refresh = TokenStore.getRefresh();
-  if (!refresh) return false;
+  const body =
+    refresh != null && refresh !== ''
+      ? JSON.stringify({ refresh_token: refresh })
+      : JSON.stringify({});
 
   try {
     const res = await fetch(`${BASE_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refresh }),
+      credentials: 'include',
+      body,
     });
 
     if (!res.ok) return false;
 
     const data: AuthResponse = await res.json();
-    TokenStore.setTokens(data.access_token, data.refresh_token);
+    if (data.access_token && data.refresh_token) {
+      TokenStore.setTokens(data.access_token, data.refresh_token);
+    }
     return true;
   } catch {
     return false;
@@ -146,6 +156,15 @@ export class ApiClientError extends Error {
 // ---------------------------------------------------------------------------
 // Auth endpoints
 // ---------------------------------------------------------------------------
+
+export interface SessionMe {
+  user_id: string;
+  email: string;
+}
+
+export const sessionApi = {
+  me: (): Promise<SessionMe> => request('/auth/me'),
+};
 
 export const authApi = {
   signup: (payload: SignupPayload): Promise<AuthResponse> =>
@@ -217,6 +236,7 @@ export interface ApiKey {
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+  expires_at?: string | null;
 }
 
 export interface ListApiKeysResponse {
@@ -237,10 +257,14 @@ export const apiKeyApi = {
   list: (tenantId: string): Promise<ListApiKeysResponse> =>
     request(`/tenants/${tenantId}/api-keys`),
 
-  create: (tenantId: string, name: string): Promise<CreateApiKeyResponse> =>
+  create: (tenantId: string, name: string, expiresInDays?: number | null): Promise<CreateApiKeyResponse> =>
     request(`/tenants/${tenantId}/api-keys`, {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(
+        expiresInDays != null && expiresInDays > 0
+          ? { name, expires_in_days: expiresInDays }
+          : { name },
+      ),
     }),
 
   revoke: (tenantId: string, keyId: string): Promise<void> =>
@@ -334,8 +358,10 @@ export const cacheApi = {
     pattern = '*',
     limit = 200,
   ): Promise<CacheKeysResponse> => {
-    const params = new URLSearchParams({ apikey: apiKey, pattern, limit: String(limit) });
-    return request(`/tenants/${tenantId}/cache/keys?${params}`);
+    const params = new URLSearchParams({ pattern, limit: String(limit) });
+    return request(`/tenants/${tenantId}/cache/keys?${params}`, {
+      headers: { 'X-Cache-Api-Key': apiKey },
+    });
   },
 
   getKey: (
@@ -343,7 +369,8 @@ export const cacheApi = {
     apiKey: string,
     key: string,
   ): Promise<CacheKeyDetail> => {
-    const params = new URLSearchParams({ apikey: apiKey });
-    return request(`/tenants/${tenantId}/cache/keys/${encodeURIComponent(key)}?${params}`);
+    return request(`/tenants/${tenantId}/cache/keys/${encodeURIComponent(key)}`, {
+      headers: { 'X-Cache-Api-Key': apiKey },
+    });
   },
 };

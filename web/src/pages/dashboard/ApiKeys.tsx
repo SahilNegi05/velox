@@ -7,6 +7,13 @@ import { CopyButton } from '../../components/ui/CopyButton';
 import { IconButton } from '../../components/ui/IconButton';
 import { Input } from '../../components/ui/Input';
 import { Label } from '../../components/ui/Label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/Select';
 import { apiKeyApi, tenantApi } from '../../api/client';
 import type { ApiKey, CreateApiKeyResponse } from '../../api/client';
 
@@ -41,10 +48,15 @@ interface CreateKeyModalProps {
 
 function CreateKeyModal({ tenantId, onClose, onCreated }: CreateKeyModalProps) {
   const [name, setName] = useState('');
+  const [expiry, setExpiry] = useState<string>('never');
   const qc = useQueryClient();
 
   const { mutate, isPending, error } = useMutation({
-    mutationFn: () => apiKeyApi.create(tenantId, name),
+    mutationFn: () => {
+      const days =
+        expiry === '30' ? 30 : expiry === '90' ? 90 : expiry === '365' ? 365 : null;
+      return apiKeyApi.create(tenantId, name, days ?? undefined);
+    },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['api-keys', tenantId] });
       onCreated(data);
@@ -81,6 +93,24 @@ function CreateKeyModal({ tenantId, onClose, onCreated }: CreateKeyModalProps) {
             onKeyDown={(e) => e.key === 'Enter' && name.trim() && mutate()}
             autoFocus
           />
+        </div>
+
+        <div className="mb-5 flex flex-col gap-2">
+          <Label htmlFor="key-expiry">Expiry</Label>
+          <Select
+            value={expiry}
+            onValueChange={setExpiry}
+          >
+            <SelectTrigger id="key-expiry">
+              <SelectValue placeholder="Select expiry..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="never">Never</SelectItem>
+              <SelectItem value="30">30 days</SelectItem>
+              <SelectItem value="90">90 days</SelectItem>
+              <SelectItem value="365">365 days</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         {error && (
@@ -288,6 +318,7 @@ export default function ApiKeys() {
               <th className="px-6 py-4">Name</th>
               <th className="px-6 py-4">Secret Key</th>
               <th className="px-6 py-4">Created</th>
+              <th className="px-6 py-4">Expires</th>
               <th className="px-6 py-4">Last Used</th>
               <th className="px-6 py-4 text-right">Actions</th>
             </tr>
@@ -295,7 +326,7 @@ export default function ApiKeys() {
           <tbody className="divide-y divide-surface-border">
             {isLoading && (
               <tr>
-                <td colSpan={5} className="px-6 py-16 text-center">
+                <td colSpan={6} className="px-6 py-16 text-center">
                   <Loader2 className="mx-auto h-6 w-6 animate-spin text-text-dim" />
                   <p className="mt-3 text-sm text-text-dim">Loading keys…</p>
                 </td>
@@ -304,7 +335,7 @@ export default function ApiKeys() {
 
             {!isLoading && keysError && (
               <tr>
-                <td colSpan={5} className="px-6 py-16 text-center">
+                <td colSpan={6} className="px-6 py-16 text-center">
                   <p className="text-sm text-red-400">{(keysError as Error).message}</p>
                 </td>
               </tr>
@@ -312,7 +343,7 @@ export default function ApiKeys() {
 
             {!isLoading && !keysError && keys.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-6 py-16 text-center">
+                <td colSpan={6} className="px-6 py-16 text-center">
                   <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-surface-border bg-surface text-text-dim">
                     <Key className="h-5 w-5" />
                   </div>
@@ -340,6 +371,9 @@ export default function ApiKeys() {
                   </div>
                 </td>
                 <td className="px-6 py-5 text-sm text-text-dim">{formatDate(key.created_at)}</td>
+                <td className="px-6 py-5 text-sm text-text-dim">
+                  {key.expires_at ? formatDate(key.expires_at) : '—'}
+                </td>
                 <td className="px-6 py-5 font-mono text-sm text-text-dim">
                   {formatRelative(key.last_used_at)}
                 </td>

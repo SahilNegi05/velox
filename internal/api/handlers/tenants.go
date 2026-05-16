@@ -9,8 +9,11 @@ package handlers
 
 import (
 	"ByteJar/internal/api/middleware"
+	"ByteJar/internal/audit"
 	"ByteJar/internal/auth"
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"log"
@@ -62,16 +65,14 @@ type createTenantRequest struct {
 }
 
 func (h *TenantHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-
 	var req createTenantRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
+	if err := validateTenantName(req.Name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -84,6 +85,16 @@ func (h *TenantHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	if userID == "" {
 		writeError(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+
+	ok, err := h.emailVerified(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify account state")
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, "verify your email before creating tenants")
 		return
 	}
 
@@ -103,7 +114,7 @@ func (h *TenantHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 	var maxConnections int = 10
 	var maxOpsPerSec int = 100
 
-	err := h.pool.QueryRow(r.Context(), `
+	err = h.pool.QueryRow(r.Context(), `
 		SELECT max_memory, max_keys, max_connections, max_ops_per_sec
 		FROM plans WHERE name = $1 LIMIT 1
 	`, req.Plan).Scan(&maxMemory, &maxKeys, &maxConnections, &maxOpsPerSec)
@@ -131,6 +142,7 @@ func (h *TenantHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		"status":     "active",
 		"created_at": now.Format(time.RFC3339),
 	})
+	audit.Log(r.Context(), h.pool, userID, tenantID, "tenant.create", r)
 }
 
 // ---------------------------------------------------------------------------
@@ -236,7 +248,6 @@ type updateTenantRequest struct {
 }
 
 func (h *TenantHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	tenantID := r.PathValue("id")
 	userID := middleware.UserIDFromContext(r.Context())
 	if userID == "" {
@@ -266,6 +277,11 @@ func (h *TenantHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 
 	if req.Name == nil || *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "at least one field (name) must be provided")
+		return
+	}
+
+	if err := validateTenantName(*req.Name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -320,6 +336,7 @@ func (h *TenantHandler) DeleteTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.Log(r.Context(), h.pool, userID, tenantID, "tenant.delete", r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -328,11 +345,11 @@ func (h *TenantHandler) DeleteTenant(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 type createAPIKeyRequest struct {
-	Name string `json:"name"`
+	Name            string `json:"name"`
+	ExpiresInDays   *int   `json:"expires_in_days,omitempty"` // 30, 90, 365, or omit / null = never
 }
 
 func (h *TenantHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	tenantID := r.PathValue("id")
 	userID := middleware.UserIDFromContext(r.Context())
 	if userID == "" {
@@ -354,21 +371,42 @@ func (h *TenantHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ok, err := h.emailVerified(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify account state")
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusForbidden, "verify your email before creating API keys")
+		return
+	}
+
 	var req createAPIKeyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
+	if err := validateAPIKeyName(req.Name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	var expiresAt any
+	if req.ExpiresInDays != nil && *req.ExpiresInDays > 0 {
+		d := *req.ExpiresInDays
+		if d != 30 && d != 90 && d != 365 {
+			writeError(w, http.StatusBadRequest, "expires_in_days must be one of: 30, 90, 365, or omit for no expiry")
+			return
+		}
+		t := time.Now().Add(time.Duration(d) * 24 * time.Hour)
+		expiresAt = t
+	}
+
 	// Generate the raw API key via auth.GenerateAPIKey.
-	rawKey, prefix, err := auth.GenerateAPIKey()
-	if err != nil {
+	rawKey, prefix, genErr := auth.GenerateAPIKey()
+	if genErr != nil {
 		writeError(w, http.StatusInternalServerError, "failed to generate API key")
-		log.Printf("ERROR: GenerateAPIKey: %v", err)
+		log.Printf("ERROR: GenerateAPIKey: %v", genErr)
 		return
 	}
 	keyHash := auth.HashAPIKey(rawKey)
@@ -382,9 +420,9 @@ func (h *TenantHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	keyID := hex.EncodeToString(keyIDBuf)
 
 	_, err = h.pool.Exec(r.Context(), `
-		INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, created_at)
-		VALUES ($1, $2, $3, $4, $5, NOW())
-	`, keyID, tenantID, req.Name, prefix, keyHash)
+		INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+	`, keyID, tenantID, req.Name, prefix, keyHash, expiresAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store API key")
 		log.Printf("ERROR: CreateAPIKey insert: %v", err)
@@ -399,6 +437,7 @@ func (h *TenantHandler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		"tenant_id": tenantID,
 		"message":   "Store this key securely. It will not be shown again.",
 	})
+	audit.Log(r.Context(), h.pool, userID, tenantID, "api_key.create", r)
 }
 
 // ---------------------------------------------------------------------------
@@ -428,7 +467,7 @@ func (h *TenantHandler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.pool.Query(r.Context(), `
-		SELECT id, name, key_prefix, created_at, last_used_at, revoked_at
+		SELECT id, name, key_prefix, created_at, last_used_at, revoked_at, expires_at
 		FROM api_keys
 		WHERE tenant_id = $1
 		ORDER BY created_at DESC
@@ -447,14 +486,15 @@ func (h *TenantHandler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		CreatedAt  string  `json:"created_at"`
 		LastUsedAt *string `json:"last_used_at"`
 		RevokedAt  *string `json:"revoked_at"`
+		ExpiresAt  *string `json:"expires_at,omitempty"`
 	}
 
 	var keys []apiKeyRow
 	for rows.Next() {
 		var k apiKeyRow
 		var createdAt time.Time
-		var lastUsed, revoked *time.Time
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &createdAt, &lastUsed, &revoked); err != nil {
+		var lastUsed, revoked, expires *time.Time
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &createdAt, &lastUsed, &revoked, &expires); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to scan API key")
 			log.Printf("ERROR: ListAPIKeys scan: %v", err)
 			return
@@ -467,6 +507,10 @@ func (h *TenantHandler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		if revoked != nil {
 			s := revoked.Format(time.RFC3339)
 			k.RevokedAt = &s
+		}
+		if expires != nil {
+			s := expires.Format(time.RFC3339)
+			k.ExpiresAt = &s
 		}
 		keys = append(keys, k)
 	}
@@ -526,5 +570,15 @@ func (h *TenantHandler) RevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	audit.Log(r.Context(), h.pool, userID, tenantID, "api_key.revoke", r)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *TenantHandler) emailVerified(ctx context.Context, userID string) (bool, error) {
+	var t sql.NullTime
+	err := h.pool.QueryRow(ctx, `SELECT email_verified_at FROM users WHERE id = $1`, userID).Scan(&t)
+	if err != nil {
+		return false, err
+	}
+	return t.Valid, nil
 }

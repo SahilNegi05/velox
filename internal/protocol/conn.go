@@ -33,6 +33,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+var blockedRedisCommands = map[string]struct{}{
+	"CONFIG":    {},
+	"DEBUG":     {},
+	"SLAVEOF":   {},
+	"REPLICAOF": {},
+	"SHUTDOWN":  {},
+	"SAVE":      {},
+	"MODULE":    {},
+	"ACL":       {},
+	"FLUSHALL":  {},
+	"FLUSHDB":   {},
+	"SYNC":      {},
+	"PSYNC":     {},
+}
+
 // Connection holds per-client state for a single TCP connection.
 type Connection struct {
 	conn     net.Conn
@@ -65,6 +80,14 @@ func (c *Connection) getStore() (*store.Store, error) {
 		return nil, fmt.Errorf("invalid tenant: %v", err)
 	}
 	return t.Store, nil
+}
+
+// getTenant returns the authenticated tenant or an error if not AUTHed.
+func (c *Connection) getTenant() (*tenant.Tenant, error) {
+	if c.tenantID == "" {
+		return nil, errors.New("NOAUTH Authentication required.")
+	}
+	return c.manager.GetTenant(c.tenantID)
 }
 
 // Handle is the main read-parse-execute-respond loop for a single client.
@@ -106,6 +129,22 @@ func (c *Connection) Handle() {
 // executeCommand routes a parsed Command to the correct handler.
 // Extend this switch as you add more Redis commands.
 func (c *Connection) executeCommand(cmd *Command) {
+	cmdUpper := strings.ToUpper(cmd.Name)
+	if _, blocked := blockedRedisCommands[cmdUpper]; blocked {
+		_ = c.writer.WriteError("ERR command '" + strings.ToLower(cmd.Name) + "' not allowed")
+		return
+	}
+
+	// Per-tenant ops/sec (approximate, in-process).
+	if cmdUpper != "AUTH" && cmdUpper != "QUIT" && cmdUpper != "PING" && c.tenantID != "" {
+		if t, err := c.manager.GetTenant(c.tenantID); err == nil && t.Quota != nil {
+			if !c.manager.AllowOp(c.tenantID, t.Quota.MaxOpsPerSec) {
+				_ = c.writer.WriteError("ERR max operations per second exceeded for this tenant")
+				return
+			}
+		}
+	}
+
 	switch cmd.Name {
 
 	// ------------------------------------------------------------------
@@ -157,13 +196,16 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'SET' command")
 			return
 		}
-		s, err := c.getStore()
+		t, err := c.getTenant()
 		if err != nil {
 			_ = c.writer.WriteError("ERR " + err.Error())
 			return
 		}
-		// Basic SET; EX/PX option parsing can be added later
-		if err := s.ExecuteSet(cmd.Args[0], cmd.Args[1], 0); err != nil {
+		if err := t.Set(cmd.Args[0], cmd.Args[1]); err != nil {
+			if errors.Is(err, tenant.ErrQuotaExceeded) {
+				_ = c.writer.WriteError("ERR OOM command not allowed when used memory > 'maxmemory'")
+				return
+			}
 			_ = c.writer.WriteError("ERR " + err.Error())
 			return
 		}
@@ -199,16 +241,17 @@ func (c *Connection) executeCommand(cmd *Command) {
 			_ = c.writer.WriteError("ERR wrong number of arguments for 'DEL' command")
 			return
 		}
-		s, err := c.getStore()
+		t, err := c.getTenant()
 		if err != nil {
 			_ = c.writer.WriteError("ERR " + err.Error())
 			return
 		}
-		// Iterate over all provided keys and accumulate the deleted count
 		total := 0
 		for _, key := range cmd.Args {
-			n, _ := s.ExecuteDel(key)
-			total += n
+			if t.Store.GetKeySize(key) > 0 {
+				_ = t.Del(key)
+				total++
+			}
 		}
 		_ = c.writer.WriteInteger(int64(total))
 

@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
 	"net"
@@ -45,6 +46,9 @@ func (a *metricsAdapter) DecrKeys(tenantID string)           { a.mc.DecrKeys(ten
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("[startup] config validation failed: %v", err)
+	}
 
 	// -----------------------------------------------------------------------
 	// Step 1: Open a *pgxpool.Pool connection.
@@ -72,6 +76,15 @@ func main() {
 	mc := metrics.NewMetricsCollector(nil)
 	tm.SetMetrics(&metricsAdapter{mc})
 
+	tm.SetSnapshotDir(cfg.SnapshotDir)
+	if cfg.SnapshotEncryptionKeyHex != "" {
+		k, err := config.ParseSnapshotEncryptionKey(cfg.SnapshotEncryptionKeyHex)
+		if err != nil {
+			log.Fatalf("[server] snapshot encryption key: %v", err)
+		}
+		tm.SetSnapshotEncryptionKey(k)
+	}
+
 	// Ensure snapshot dir exists before Warmup so stores can restore state.
 	if cfg.SnapshotDir != "" {
 		if err := os.MkdirAll(cfg.SnapshotDir, 0755); err != nil {
@@ -88,15 +101,33 @@ func main() {
 	go ms.FlushLoop(ctx, mc)
 
 	// -----------------------------------------------------------------------
-	// Step 5: Open TCP listener
+	// Step 5: Open TCP / TLS listener
 	// -----------------------------------------------------------------------
 	listenAddr := cfg.ServerAddr
-	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", listenAddr)
-	if err != nil {
-		log.Fatalf("[server] failed to listen on %s: %v", listenAddr, err)
+	var listener net.Listener
+	var listenErr error
+	if cfg.TLSCertPath != "" && cfg.TLSKeyPath != "" {
+		cert, tlsErr := tls.LoadX509KeyPair(cfg.TLSCertPath, cfg.TLSKeyPath)
+		if tlsErr != nil {
+			log.Fatalf("[server] TLS cert: %v", tlsErr)
+		}
+		tlsCfg := &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		}
+		listener, listenErr = tls.Listen("tcp", listenAddr, tlsCfg)
+		if listenErr != nil {
+			log.Fatalf("[server] failed to listen with TLS on %s: %v", listenAddr, listenErr)
+		}
+		log.Printf("[server] ByteJar RESP server listening with TLS on %s", listenAddr)
+	} else {
+		var lc net.ListenConfig
+		listener, listenErr = lc.Listen(ctx, "tcp", listenAddr)
+		if listenErr != nil {
+			log.Fatalf("[server] failed to listen on %s: %v", listenAddr, listenErr)
+		}
+		log.Printf("[server] ByteJar RESP server listening on %s (plaintext — set TLS_CERT_PATH and TLS_KEY_PATH for production)", listenAddr)
 	}
-	log.Printf("[server] ByteJar Redis-protocol server listening on %s", listenAddr)
 
 	// We use a channel to communicate listener errors back to the main goroutine
 	acceptErr := make(chan error, 1)
