@@ -4,7 +4,13 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Label } from '../components/ui/Label';
 import { Textarea } from '../components/ui/Textarea';
-import { Select } from '../components/ui/Select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/Select';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, BookOpen, CreditCard, Terminal, Activity } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -84,13 +90,15 @@ export default function Support() {
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="topic">Issue Type</Label>
-              <Select id="topic" defaultValue="">
-                <option value="" disabled className="text-text-dim">
-                  Select a topic...
-                </option>
-                <option value="technical">Technical Issue</option>
-                <option value="billing">Billing / Limits</option>
-                <option value="sales">Enterprise Sales</option>
+              <Select defaultValue="technical">
+                <SelectTrigger id="topic">
+                  <SelectValue placeholder="Select a topic..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="technical">Technical Issue</SelectItem>
+                  <SelectItem value="billing">Billing / Limits</SelectItem>
+                  <SelectItem value="sales">Enterprise Sales</SelectItem>
+                </SelectContent>
               </Select>
             </div>
 

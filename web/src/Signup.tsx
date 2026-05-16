@@ -9,7 +9,6 @@ import {
   Lock,
   LockKeyhole,
   Globe,
-  ChevronDown,
   Info,
   Eye,
   EyeOff,
